@@ -63,5 +63,29 @@ class EditorFieldProfileTest {
         assertTrue(profile.isNumeric)
         assertTrue(profile.isSensitive)
     }
+
+    @Test
+    fun `text uri variation is not marked sensitive`() {
+        val editorInfo = EditorInfo().apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+        }
+
+        val profile = EditorFieldProfile.from(editorInfo)
+
+        assertFalse(profile.isNumeric)
+        assertFalse(profile.isSensitive)
+    }
+
+    @Test
+    fun `datetime date variation is not marked sensitive`() {
+        val editorInfo = EditorInfo().apply {
+            inputType = InputType.TYPE_CLASS_DATETIME or InputType.TYPE_DATETIME_VARIATION_DATE
+        }
+
+        val profile = EditorFieldProfile.from(editorInfo)
+
+        assertTrue(profile.isNumeric)
+        assertFalse(profile.isSensitive)
+    }
 }
 

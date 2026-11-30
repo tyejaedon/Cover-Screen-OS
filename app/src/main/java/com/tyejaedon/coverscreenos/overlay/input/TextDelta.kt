@@ -41,6 +41,14 @@ sealed interface TextDelta {
 
     /** Replace the word before the caret (or composing region) with a suggestion. */
     data class CommitCurrentWord(val text: String) : TextDelta
+
+    /** Atomically replace `[start, end)` with [text] and optionally place the caret at [newCaret]. */
+    data class ReplaceRange(
+        val start: Int,
+        val end: Int,
+        val text: String,
+        val newCaret: Int? = null
+    ) : TextDelta
 }
 
 /**

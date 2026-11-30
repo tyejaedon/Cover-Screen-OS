@@ -181,9 +181,12 @@ class CoverNotificationListenerService : NotificationListenerService() {
          * Builds [ActivityOptions] allowing [PendingIntent] launches from the visible cover
          * overlay under Android 16+ background-activity-start restrictions.
          */
-        private fun createPendingIntentLaunchOptions(): android.os.Bundle {
+        private fun createPendingIntentLaunchOptions(displayId: Int? = null): android.os.Bundle {
             return ActivityOptions.makeBasic().apply {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+                if (displayId != null && displayId != android.view.Display.INVALID_DISPLAY) {
+                    setLaunchDisplayId(displayId)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
                     pendingIntentBackgroundActivityStartMode =
                         ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE
                 }
@@ -258,11 +261,14 @@ class CoverNotificationListenerService : NotificationListenerService() {
                 )
             }.isSuccess
 
+            val targetDisplayId = runCatching { context.display.displayId }.getOrNull()
+                ?: com.tyejaedon.coverscreenos.helpers.CoverDisplayHelper(context).getCoverDisplayId()
+
             // App-provided PendingIntent deep-linking into the specific conversation or item.
             val contentIntent = targetSbn?.notification?.contentIntent
             if (contentIntent != null) {
                 val launchedFromIntent = runCatching {
-                    val options = createPendingIntentLaunchOptions()
+                    val options = createPendingIntentLaunchOptions(targetDisplayId)
                     contentIntent.send(context, 0, null, null, null, null, options)
                     true
                 }.getOrElse { error ->
@@ -284,12 +290,14 @@ class CoverNotificationListenerService : NotificationListenerService() {
             return CoverAppLauncher.launchPackageOnDisplay(
                 context = context,
                 packageName = model.packageName,
-                displayId = runCatching { context.display.displayId }.getOrNull()
+                displayId = targetDisplayId
             )
         }
 
         /** Hides the cover overlay and launches [packageName] directly on the current display. */
         fun launchNotificationSourceApp(context: Context, packageName: String): Boolean {
+            val targetDisplayId = runCatching { context.display.displayId }.getOrNull()
+                ?: com.tyejaedon.coverscreenos.helpers.CoverDisplayHelper(context).getCoverDisplayId()
 
             runCatching {
                 context.startService(ForegroundService.createHideOverlayIntent(context, packageName))
@@ -297,7 +305,7 @@ class CoverNotificationListenerService : NotificationListenerService() {
             return CoverAppLauncher.launchPackageOnDisplay(
                 context = context,
                 packageName = packageName,
-                displayId = runCatching { context.display.displayId }.getOrNull()
+                displayId = targetDisplayId
             )
         }
 
@@ -315,7 +323,9 @@ class CoverNotificationListenerService : NotificationListenerService() {
                 val pendingIntent = targetSbn.notification.actions?.getOrNull(action.index)?.actionIntent
                     ?: return false
                 return runCatching {
-                    pendingIntent.send(service, 0, null, null, null, null, createPendingIntentLaunchOptions())
+                    val targetDisplayId = runCatching { service.display.displayId }.getOrNull()
+                        ?: com.tyejaedon.coverscreenos.helpers.CoverDisplayHelper(service).getCoverDisplayId()
+                    pendingIntent.send(service, 0, null, null, null, null, createPendingIntentLaunchOptions(targetDisplayId))
                     true
                 }.getOrElse { error ->
                     Log.w(

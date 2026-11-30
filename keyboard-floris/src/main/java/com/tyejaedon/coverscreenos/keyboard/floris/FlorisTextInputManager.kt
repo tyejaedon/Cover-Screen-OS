@@ -25,6 +25,7 @@ class FlorisTextInputManager(
     private val t9EngineProvider: (() -> T9PredictiveEngine?)? = null,
     private val glideDecoderProvider: (() -> DTWGlideDecoder?)? = null,
     private val autocorrectProvider: ((String) -> String)? = null,
+    private val wordFilter: ((String) -> Boolean)? = null,
     var onT9TraceUpdated: ((predictiveDigits: String, multiTapTrace: String) -> Unit)? = null
 ) {
     /** Shared timing constants, classic keypad mappings, and auto-capitalization helpers. */
@@ -391,7 +392,12 @@ class FlorisTextInputManager(
     fun handleGlideGesture(normalizedPoints: List<Offset>): List<CandidateWord> {
         // Skip decoding gracefully when no glide engine is wired (e.g. PIN or non-QWERTY modes).
         val decoder = glideDecoderProvider?.invoke() ?: return emptyList()
-        val candidates = decoder.decodeGlidePath(normalizedPoints, limit = 5)
+        val rawCandidates = decoder.decodeGlidePath(normalizedPoints, limit = 8)
+        val candidates = if (wordFilter != null) {
+            rawCandidates.filter { wordFilter.invoke(it.word) }.take(5)
+        } else {
+            rawCandidates.take(5)
+        }
         val top = candidates.firstOrNull()
         if (top != null) {
             lastClearedText = null

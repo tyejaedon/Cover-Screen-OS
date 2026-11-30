@@ -236,32 +236,12 @@ object QuickSettingsController {
      * a system settings [intent] in a new task from a non-Activity context.
      */
     fun launchSettingsIntent(context: Context, intent: Intent): Boolean {
-        return runCatching {
-            // Package name of the system settings UI taking over the screen; passed to ForegroundService
-            // so the overlay stays hidden until the user leaves Settings.
-            val targetPackage = runCatching {
-                context.packageManager
-                    .resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
-                    ?.activityInfo
-                    ?.packageName
-            }.getOrNull() ?: "com.android.settings"
-
-            runCatching {
-                context.startService(ForegroundService.createHideOverlayIntent(context, targetPackage))
-            }
-
-            // Non-Activity callers require FLAG_ACTIVITY_NEW_TASK; MULTIPLE_TASK + CLEAR_TOP
-            // keep the settings screen isolated and fresh on the active display.
-            intent.addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_MULTIPLE_TASK or
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP
-            )
-            context.startActivity(intent)
-            true
-        }.getOrElse { error ->
-            Log.w(LOG_TAG, "Unable to launch settings intent ${intent.action}: ${error.message}")
-            false
-        }
+        val targetDisplayId = runCatching { context.display.displayId }.getOrNull()
+            ?: CoverDisplayHelper(context).getCoverDisplayId()
+        return com.tyejaedon.coverscreenos.ui.controllers.CoverAppLauncher.launchIntentOnDisplay(
+            context = context,
+            intent = intent,
+            displayId = targetDisplayId
+        )
     }
 }

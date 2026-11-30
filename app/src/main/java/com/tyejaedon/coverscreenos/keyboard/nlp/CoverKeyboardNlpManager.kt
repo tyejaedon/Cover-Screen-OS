@@ -84,25 +84,31 @@ object CoverKeyboardNlpManager {
     )
 
     /** In-memory prefix Trie supporting dynamic insertion of learned and contact tokens. */
+    @Volatile
     var trieDictionary: CompactTrieDictionary = CompactTrieDictionary(defaultCorpus)
         private set
 
     // Memory-mapped read-only Trie cache (`trie_mmap_v1.bin`) used to reduce Java heap overhead.
+    @Volatile
     private var binaryTrie: BinaryTrieDictionary? = null
 
     /** Symmetric-delete fuzzy spelling corrector used for QWERTY autocorrection. */
+    @Volatile
     var symSpellAutocorrect: SymSpellAutocorrect = SymSpellAutocorrect(defaultCorpus)
         private set
 
     /** Numeric keypad (2-9) predictive candidate engine. */
+    @Volatile
     var t9Engine: T9PredictiveEngine = T9PredictiveEngine(trieDictionary)
         private set
 
     /** Dynamic Time Warping gesture decoder for continuous swipe typing on QWERTY. */
+    @Volatile
     var glideDecoder: DTWGlideDecoder = DTWGlideDecoder(trieDictionary)
         private set
 
     // Maps each lowercase antecedent word to up to 5 highest-frequency follower words.
+    @Volatile
     private var bigramFollowers: Map<String, List<String>> = emptyMap()
     // Words originating from the core English vocabulary (never hidden when contacts consent is revoked).
     private val baseCorpusWords = mutableSetOf<String>()
@@ -243,40 +249,12 @@ object CoverKeyboardNlpManager {
                         }
                     }
 
-                    // 3. Enrich with opt-in contact names if consented & permitted.
-                    runCatching {
-                        val consented = prefs.getBoolean(KEY_INCLUDE_CONTACTS, false)
-                        val permitted = appContext.checkSelfPermission(Manifest.permission.READ_CONTACTS) ==
-                            PackageManager.PERMISSION_GRANTED
-                        if (consented && permitted) {
-                            appContext.contentResolver.query(
-                                ContactsContract.Contacts.CONTENT_URI,
-                                arrayOf(ContactsContract.Contacts.DISPLAY_NAME_PRIMARY),
-                                null, null, null
-                            )?.use { cursor ->
-                                while (cursor.moveToNext()) {
-                                    cursor.getString(0).orEmpty().split(Regex("[^A-Za-z]+")).forEach { token ->
-                                        val normalized = token.lowercase(Locale.ROOT)
-                                        if (normalized.length > 1) {
-                                            frequencies[normalized] = maxOf(frequencies[normalized] ?: 0L, 120_000L)
-                                            if (normalized !in loadedBaseWords && !defaultCorpus.containsKey(normalized)) {
-                                                loadedContactOnlyWords.add(normalized)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // 4. Boost user-learned words above typical dictionary frequencies.
+                    // 3. Boost user-learned words above typical dictionary frequencies (contacts added in-memory below).
                     val currentLearned: Set<String>
                     val currentSuppressed: Set<String>
                     synchronized(learnedWords) {
                         baseCorpusWords.clear()
-                        baseCorpusWords.addAll(loadedBaseWords)
-                        contactOnlyWords.clear()
-                        contactOnlyWords.addAll(loadedContactOnlyWords)
+                        baseCorpusWords.addAll(frequencies.keys)
                         currentLearned = learnedWords.toSet()
                         currentSuppressed = suppressedWords.toSet()
                     }
@@ -319,6 +297,9 @@ object CoverKeyboardNlpManager {
                     t9Engine = newT9
                     glideDecoder = newGlide
                     isInitialized = true
+
+                    // Enrich in-memory only with opt-in contact names (never baked into disk trie).
+                    refreshContactWords(appContext)
                     Log.d(TAG, "CoverKeyboardNlpManager initialized with ${frequencies.size} words")
                 } catch (t: Throwable) {
                     Log.e(TAG, "Failed initializing CoverKeyboardNlpManager", t)
@@ -532,6 +513,26 @@ object CoverKeyboardNlpManager {
             CoverLayoutMode.SYMBOLS_SECONDARY,
             CoverLayoutMode.NUMERIC -> emptyList()
         }
+    }
+
+    /**
+     * Releases heavy in-heap NLP structures (SymSpell deletion map, full CompactTrie, bigrams)
+     * when the system is under memory pressure, resetting to [defaultCorpus].
+     */
+    fun trimMemory() {
+        val fallbackTrie = CompactTrieDictionary(defaultCorpus)
+        synchronized(learnedWords) {
+            baseCorpusWords.clear()
+            contactOnlyWords.clear()
+            trieDictionary = fallbackTrie
+            symSpellAutocorrect = SymSpellAutocorrect(defaultCorpus)
+            t9Engine = T9PredictiveEngine(fallbackTrie)
+            glideDecoder = DTWGlideDecoder(fallbackTrie)
+            bigramFollowers = emptyMap()
+            binaryTrie = null
+            isInitialized = false
+        }
+        Log.d(TAG, "Trimmed in-heap NLP structures to fallback corpus")
     }
 
     /**

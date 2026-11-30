@@ -540,25 +540,34 @@ class ForegroundService : Service() {
                 )
             },
             onOpenCustomize = {
-                val packageName = appContext.packageName
-                val ready = launchCoordinator.beginLaunch(packageName)
-                if (!ready) {
-                    Log.w(LOG_TAG, "LauncherOverlayHost.onOpenCustomize rejected")
-                    false
-                } else {
-                    val coverDisplayId = overlayWindowController.getActiveDisplayId()
-                        ?: coverDisplayHelper.getCoverDisplayId()
-                    val customizeIntent = Intent(Intent.ACTION_VIEW, Uri.parse("coverscreenos://customize")).apply {
-                        setPackage(packageName)
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                    }
-                    val launched = CoverAppLauncher.launchIntentOnDisplay(
+                val coverDisplayId = overlayWindowController.getActiveDisplayId()
+                    ?: coverDisplayHelper.getCoverDisplayId()
+                if (coverDisplayHelper.isDeviceLocked.value) {
+                    UnlockBridgeActivity.startUnlockRequest(
                         context = appContext,
-                        intent = customizeIntent,
+                        packageName = null,
                         displayId = coverDisplayId
                     )
-                    launchCoordinator.completeLaunch(packageName = packageName, launchDispatched = launched)
-                    launched
+                    false
+                } else {
+                    val packageName = appContext.packageName
+                    val ready = launchCoordinator.beginLaunch(packageName)
+                    if (!ready) {
+                        Log.w(LOG_TAG, "LauncherOverlayHost.onOpenCustomize rejected")
+                        false
+                    } else {
+                        val customizeIntent = Intent(Intent.ACTION_VIEW, Uri.parse("coverscreenos://customize")).apply {
+                            setPackage(packageName)
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                        }
+                        val launched = CoverAppLauncher.launchIntentOnDisplay(
+                            context = appContext,
+                            intent = customizeIntent,
+                            displayId = coverDisplayId
+                        )
+                        launchCoordinator.completeLaunch(packageName = packageName, launchDispatched = launched)
+                        launched
+                    }
                 }
             },
             widgetHostManager = widgetHostManager,
@@ -648,7 +657,7 @@ class ForegroundService : Service() {
                 if (!prepareForOverlayAppLaunch(launchPackageName)) {
                     Log.w(LOG_TAG, "Overlay hide request rejected package=$launchPackageName")
                 }
-                return START_NOT_STICKY
+                return START_STICKY
             }
             ACTION_START, null -> {
                 if (!ensureForegroundSession()) {
@@ -727,54 +736,54 @@ class ForegroundService : Service() {
      * immediate display retarget otherwise.
      */
     private fun requestOverlayReclaimInternal(reason: String) {
-        if (!overlayRequested || !hasRuntimePrerequisites()) return
+        runOnMainThread {
+            if (!overlayRequested || !hasRuntimePrerequisites()) return@runOnMainThread
 
-        if (isDeviceUnfolded()) {
-            if (isOverlaySuppressedForAppLaunch && suppressionReason == OverlaySuppressionReason.APP_LAUNCH) {
-                runOnMainThread {
+            if (isDeviceUnfolded()) {
+                if (isOverlaySuppressedForAppLaunch && suppressionReason == OverlaySuppressionReason.APP_LAUNCH) {
                     suppressOverlayForReason(
                         packageName = "com.android.internal.posture",
                         reason = OverlaySuppressionReason.POSTURE_UNFOLDED
                     )
                 }
+                return@runOnMainThread
             }
-            return
-        }
 
-        val nowElapsedMs = SystemClock.elapsedRealtime()
-        val normalizedReason = reason.trim().ifEmpty { "external" }
+            val nowElapsedMs = SystemClock.elapsedRealtime()
+            val normalizedReason = reason.trim().ifEmpty { "external" }
 
-        if (shouldBlockReclaimForIncomingCall(nowElapsedMs)) {
-            if (Log.isLoggable(OVERLAY_RECLAIM_LOG_TAG, Log.DEBUG)) {
-                Log.d(OVERLAY_RECLAIM_LOG_TAG, "reclaim_blocked_for_incoming_call reason=$normalizedReason activeCallPackage=$incomingCallPassthroughPackage")
+            if (shouldBlockReclaimForIncomingCall(nowElapsedMs)) {
+                if (Log.isLoggable(OVERLAY_RECLAIM_LOG_TAG, Log.DEBUG)) {
+                    Log.d(OVERLAY_RECLAIM_LOG_TAG, "reclaim_blocked_for_incoming_call reason=$normalizedReason activeCallPackage=$incomingCallPassthroughPackage")
+                }
+                return@runOnMainThread
             }
-            return
-        }
 
-        if (suppressionState.shouldSkipReclaimRequest(normalizedReason, nowElapsedMs, OVERLAY_RECLAIM_MIN_INTERVAL_MS)) {
-            return
-        }
-
-        suppressionState.markReclaimRequested(normalizedReason, nowElapsedMs)
-        publishRuntime("Overlay reclaim requested")
-
-        logDebug { "request reason=$normalizedReason overlayActive=$isOverlayActive display=${overlayWindowController.getActiveDisplayId()} suppressed=$isOverlaySuppressedForAppLaunch" }
-
-        if (normalizedReason == "gesture_bar_home") {
-            recentAppsTracker.setRecentsSheetVisible(false)
-            if (isOverlaySuppressedForAppLaunch) {
-                completeSuppressionAndRetargetOnce(reason = "reclaim:$normalizedReason")
-            } else {
-                scheduleRetarget(reason = "foreground_reclaim:$normalizedReason")
+            if (suppressionState.shouldSkipReclaimRequest(normalizedReason, nowElapsedMs, OVERLAY_RECLAIM_MIN_INTERVAL_MS)) {
+                return@runOnMainThread
             }
-            return
-        }
 
-        serviceScope.launch {
-            if (isOverlaySuppressedForAppLaunch) {
-                maybeResumeOverlayAfterAppLaunch(reason = "reclaim:$normalizedReason")
-            } else {
-                scheduleRetarget(reason = "foreground_reclaim:$normalizedReason")
+            suppressionState.markReclaimRequested(normalizedReason, nowElapsedMs)
+            publishRuntime("Overlay reclaim requested")
+
+            logDebug { "request reason=$normalizedReason overlayActive=$isOverlayActive display=${overlayWindowController.getActiveDisplayId()} suppressed=$isOverlaySuppressedForAppLaunch" }
+
+            if (normalizedReason == "gesture_bar_home") {
+                recentAppsTracker.setRecentsSheetVisible(false)
+                if (isOverlaySuppressedForAppLaunch) {
+                    completeSuppressionAndRetargetOnce(reason = "reclaim:$normalizedReason")
+                } else {
+                    scheduleRetarget(reason = "foreground_reclaim:$normalizedReason")
+                }
+                return@runOnMainThread
+            }
+
+            serviceScope.launch {
+                if (isOverlaySuppressedForAppLaunch) {
+                    maybeResumeOverlayAfterAppLaunch(reason = "reclaim:$normalizedReason")
+                } else {
+                    scheduleRetarget(reason = "foreground_reclaim:$normalizedReason")
+                }
             }
         }
     }
@@ -788,15 +797,15 @@ class ForegroundService : Service() {
 
     /** Suppresses the launcher overlay under [OverlaySuppressionReason.INCOMING_CALL] for [packageName]. */
     private fun requestIncomingCallPassthroughInternal(packageName: String) {
-        if (!hasRuntimePrerequisites()) return
-        val normalizedPackageName = packageName.trim().ifEmpty { "incoming_call" }
-        trackIncomingCallPassthrough(normalizedPackageName)
-
-        if (isOverlaySuppressedForAppLaunch && suppressionReason == OverlaySuppressionReason.INCOMING_CALL) {
-            return
-        }
-
         runOnMainThread {
+            if (!hasRuntimePrerequisites()) return@runOnMainThread
+            val normalizedPackageName = packageName.trim().ifEmpty { "incoming_call" }
+            trackIncomingCallPassthrough(normalizedPackageName)
+
+            if (isOverlaySuppressedForAppLaunch && suppressionReason == OverlaySuppressionReason.INCOMING_CALL) {
+                return@runOnMainThread
+            }
+
             suppressOverlayForReason(packageName = normalizedPackageName, reason = OverlaySuppressionReason.INCOMING_CALL)
         }
     }
@@ -806,29 +815,27 @@ class ForegroundService : Service() {
      * call notification is active and prompting resume evaluation once it ends.
      */
     private fun updateCallNotificationStateInternal(isActive: Boolean, packageName: String?) {
-        val normalizedPackageName = packageName?.trim()?.takeUnless { it.isEmpty() }
-        val nowElapsedMs = SystemClock.elapsedRealtime()
+        runOnMainThread {
+            val normalizedPackageName = packageName?.trim()?.takeUnless { it.isEmpty() }
+            val nowElapsedMs = SystemClock.elapsedRealtime()
 
-        callNotificationActive = isActive
-        callNotificationPackage = if (isActive) normalizedPackageName else null
+            callNotificationActive = isActive
+            callNotificationPackage = if (isActive) normalizedPackageName else null
 
-        if (isActive) {
-            callNotificationLastSignalElapsedMs = nowElapsedMs
-            normalizedPackageName?.let { trackIncomingCallPassthrough(it) }
+            if (isActive) {
+                callNotificationLastSignalElapsedMs = nowElapsedMs
+                normalizedPackageName?.let { trackIncomingCallPassthrough(it) }
 
-            if (!isOverlaySuppressedForAppLaunch || suppressionReason != OverlaySuppressionReason.INCOMING_CALL) {
-                runOnMainThread {
+                if (!isOverlaySuppressedForAppLaunch || suppressionReason != OverlaySuppressionReason.INCOMING_CALL) {
                     suppressOverlayForReason(
                         packageName = normalizedPackageName ?: "incoming_call_notification",
                         reason = OverlaySuppressionReason.INCOMING_CALL
                     )
                 }
+                return@runOnMainThread
             }
-            return
-        }
 
-        if (isOverlaySuppressedForAppLaunch && suppressionReason == OverlaySuppressionReason.INCOMING_CALL) {
-            runOnMainThread {
+            if (isOverlaySuppressedForAppLaunch && suppressionReason == OverlaySuppressionReason.INCOMING_CALL) {
                 maybeResumeOverlayAfterAppLaunch(reason = "call_notification_ended")
             }
         }
@@ -844,6 +851,7 @@ class ForegroundService : Service() {
         if (active) {
             clearPendingDisplayWork()
             overlayWindowController.suppressOverlayForLaunch()
+            widgetHostManager.stopListening()
             isOverlayActive = false
             publishRuntime("Overlay hidden: unlock prompt open")
             return
@@ -861,9 +869,11 @@ class ForegroundService : Service() {
     private fun onScreenTurnedOff() {
         isScreenInteractive = false
         clearPendingDisplayWork()
+        com.tyejaedon.coverscreenos.overlay.input.CoverInputSessionManager.clearClipboardHistory()
         // Fully detach the launcher so nothing is drawn over the doze / always-on
         // state and the panel can go dark. It is rebuilt on ACTION_SCREEN_ON.
         overlayWindowController.removeOverlay()
+        widgetHostManager.stopListening()
         isOverlayActive = false
         publishRuntime("Overlay removed: screen off")
     }
@@ -990,6 +1000,7 @@ class ForegroundService : Service() {
 
         if (shouldHoldSuppressedOverlay) {
             overlayWindowController.suppressOverlayForLaunch()
+            widgetHostManager.stopListening()
             isOverlayActive = false
             publishRuntime("Overlay hidden: cover display unavailable")
             Log.i(
@@ -1010,6 +1021,7 @@ class ForegroundService : Service() {
                 "$OVERLAY_MARKER_REMOVED_STALE reason=$reason activeId=$activeId activeDisplayValid=$activeDisplayIsValid attached=$isOverlayAttached"
             )
         }
+        widgetHostManager.stopListening()
         isOverlayActive = false
         if (removedStaleOverlayState) publishRuntime("Overlay removed: cover display unavailable")
         logDebug {

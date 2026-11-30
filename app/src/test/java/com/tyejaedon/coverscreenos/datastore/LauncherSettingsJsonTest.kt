@@ -32,7 +32,15 @@ class LauncherSettingsJsonTest {
             panelCornerRadiusDp = 28f,
             dockSlotFourAllApps = true,
             keyboardStrategy = KeyboardStrategy.SYSTEM_IME,
-            keyboardModeByPackage = mapOf("com.example.one" to CoverKeyboardMode.QWERTY)
+            keyboardModeByPackage = mapOf("com.example.one" to CoverKeyboardMode.QWERTY),
+            hapticStrength = HapticStrength.Strong,
+            keyPressSoundEnabled = true,
+            suggestionStripVisible = false,
+            autocorrectEnabled = false,
+            popupKeyPreviewEnabled = false,
+            keyboardExtraHeightDp = 16f,
+            keyboardOneHandedEnabled = true,
+            keyboardOneHandedAnchor = KeyboardAnchor.Right
         )
         assertEquals(settings, LauncherSettingsJson.decode(LauncherSettingsJson.encode(settings)))
     }

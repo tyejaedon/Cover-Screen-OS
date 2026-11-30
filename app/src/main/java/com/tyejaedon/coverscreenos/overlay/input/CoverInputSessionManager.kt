@@ -384,6 +384,7 @@ object CoverInputSessionManager {
      * when there's no bound service, no active selection, or the field is secure.
      */
     fun copySelection(): Boolean {
+        if (_sessionState.value.metadata.isPassword) return false
         val copied = activeAccessibilityService?.copySelectionFromFocusedNode() ?: return false
         clipboardHistoryBuffer.record(copied)
         _clipboardHistory.value = clipboardHistoryBuffer.snippets
@@ -392,10 +393,17 @@ object CoverInputSessionManager {
 
     /** Phase H: cuts the focused field's current selection, mirroring [copySelection]. */
     fun cutSelection(): Boolean {
+        if (_sessionState.value.metadata.isPassword) return false
         val cut = activeAccessibilityService?.cutSelectionFromFocusedNode() ?: return false
         clipboardHistoryBuffer.record(cut)
         _clipboardHistory.value = clipboardHistoryBuffer.snippets
         return true
+    }
+
+    /** Clears retained clipboard history (e.g. on screen-off or lock). */
+    fun clearClipboardHistory() {
+        clipboardHistoryBuffer.clear()
+        _clipboardHistory.value = emptyList()
     }
 
     /**
@@ -630,6 +638,15 @@ object CoverInputSessionManager {
                 TextDelta.Clear -> TextBuffer.Empty
                 is TextDelta.Commit -> before.commit(delta.text)
                 is TextDelta.CommitCurrentWord -> before.commitCurrentWord(delta.text)
+                is TextDelta.ReplaceRange -> {
+                    val safeStart = delta.start.coerceIn(0, before.text.length)
+                    val safeEnd = delta.end.coerceIn(safeStart, before.text.length)
+                    val replaced = before
+                        .withSelection(safeStart, safeEnd)
+                        .applyDelta(delta.text)
+                    val targetCaret = delta.newCaret?.coerceIn(0, replaced.text.length)
+                    if (targetCaret != null) replaced.withCaret(targetCaret) else replaced
+                }
             }
 
             // Fast path: buffer unchanged (e.g. backspace at position 0).

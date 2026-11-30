@@ -344,6 +344,14 @@ class LauncherSettingsStore(
 
 	/** Reactive stream indicating whether the user has completed the initial onboarding tour. */
 	val welcomeTourSeen: Flow<Boolean> = appContext.coverLauncherSettingsDataStore.data
+		.catch { throwable ->
+			if (throwable is IOException) {
+				Log.w(SETTINGS_STORE_LOG_TAG, "Failed to read welcomeTourSeen; emitting default", throwable)
+				emit(emptyPreferences())
+			} else {
+				throw throwable
+			}
+		}
 		.map { preferences -> preferences[LauncherPreferencesKeys.welcomeTourSeen] ?: false }
 
 	/** Persists completion of the onboarding welcome tour in DataStore. */

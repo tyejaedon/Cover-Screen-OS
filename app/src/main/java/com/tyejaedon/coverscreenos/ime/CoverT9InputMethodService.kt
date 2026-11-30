@@ -223,12 +223,17 @@ class CoverT9InputMethodService : InputMethodService() {
                         ClamshellDockAnchor.LEFT
                     }
 
+                    val keyHaptic = com.tyejaedon.coverscreenos.ui.keyboard.primitives.rememberHapticPerformer(
+                        com.tyejaedon.coverscreenos.ui.keyboard.primitives.HapticTier.Light
+                    )
+                    val keySound = com.tyejaedon.coverscreenos.ui.keyboard.primitives.rememberKeySoundPerformer()
+
                     CoverFlorisKeyboardSurface(
                         bridge = bridge,
                         initialMode = activeLayoutMode,
                         candidates = candidates,
                         onCandidateSelected = { candidate ->
-                            bridge.commitCandidate(candidate, trailingSpace = true)
+                            bridge.commitCandidate(candidate, trailingSpace = !candidate.endsWith(" "))
                         },
                         onDismissRequest = { requestHideSelf(0) },
                         onModeChanged = { newMode ->
@@ -264,6 +269,8 @@ class CoverT9InputMethodService : InputMethodService() {
                             onVoiceInputToggle = voiceDictation.onToggle
                         ),
                         textBeforeCursor = textBeforeCursor,
+                        isSensitive = uiState.isSensitive,
+                        wordFilter = CoverKeyboardNlpManager::isWordAvailable,
                         selectedCandidateIndex = if (textBeforeCursor.takeLastWhile { it.isLetter() }.isNotEmpty()) 0 else -1,
                         onLearnCandidate = { _, word ->
                             CoverKeyboardNlpManager.learnWord(word, applicationContext)

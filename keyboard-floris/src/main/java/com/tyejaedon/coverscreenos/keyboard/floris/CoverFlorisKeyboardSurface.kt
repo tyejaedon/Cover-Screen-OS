@@ -148,7 +148,9 @@ fun CoverFlorisKeyboardSurface(
     glideDecoder: DTWGlideDecoder? = null,
     clipboardHistoryContent: (@Composable () -> Unit)? = null,
     onHapticOverride: (() -> Unit)? = null,
-    onSoundOverride: (() -> Unit)? = null
+    onSoundOverride: (() -> Unit)? = null,
+    isSensitive: Boolean = false,
+    wordFilter: ((String) -> Boolean)? = null
 ) {
     val context = LocalContext.current
     val config = LocalConfiguration.current
@@ -184,6 +186,13 @@ fun CoverFlorisKeyboardSurface(
     // Live finger points sampled during a QWERTY swipe gesture to draw the glowing glide trail.
     var activeGlideTrail by remember { mutableStateOf<List<Offset>>(emptyList()) }
 
+    LaunchedEffect(isSensitive) {
+        if (isSensitive) {
+            internalBuffer = ""
+            lastClearedText = null
+        }
+    }
+
     // Use localExtraHeightDp directly during vertical drag for 60fps resizing without per-pixel disk writes.
     val effectiveExtraHeightDp = localExtraHeightDp
     val effectiveOneHanded = if (customization.onOneHandedToggle != null) {
@@ -210,6 +219,7 @@ fun CoverFlorisKeyboardSurface(
             t9EngineProvider = { t9Engine },
             glideDecoderProvider = { glideDecoder },
             autocorrectProvider = onAutocorrectWord,
+            wordFilter = wordFilter,
             onT9TraceUpdated = onT9TraceUpdated
         )
     }
@@ -323,7 +333,9 @@ fun CoverFlorisKeyboardSurface(
                 inputManager.handleT9DigitTap(char, lettersHint = lettersHint, nowMs = SystemClock.uptimeMillis())
             }
         } else {
-            internalBuffer += char
+            if (!isSensitive) {
+                internalBuffer += char
+            }
             inputManager.resetT9Composing()
             bridge.insertText(char.toString())
         }
@@ -346,8 +358,10 @@ fun CoverFlorisKeyboardSurface(
         if (onCandidateSelected != null) {
             val formatted = if (trailingSpace && !candidate.endsWith(" ")) "$candidate " else candidate
             onCandidateSelected(formatted)
-            val wordLen = effectiveBeforeCursor.takeLastWhile { it.isLetterOrDigit() }.length
-            internalBuffer = effectiveBeforeCursor.dropLast(wordLen) + formatted
+            if (!isSensitive) {
+                val wordLen = effectiveBeforeCursor.takeLastWhile { it.isLetterOrDigit() }.length
+                internalBuffer = effectiveBeforeCursor.dropLast(wordLen) + formatted
+            }
         } else {
             bridge.commitCandidate(candidate, trailingSpace = trailingSpace)
         }
@@ -606,7 +620,7 @@ fun CoverFlorisKeyboardSurface(
                                                         lastClearedText = null
                                                         restored.forEach { ch -> emitChar(ch) }
                                                     } else if (activeMode == CoverLayoutMode.NUMERIC && effectiveBeforeCursor.isNotEmpty()) {
-                                                        lastClearedText = effectiveBeforeCursor
+                                                        lastClearedText = if (isSensitive) null else effectiveBeforeCursor
                                                         internalBuffer = ""
                                                         inputManager.resetT9Composing()
                                                         if (onClearOverride != null) {
@@ -661,7 +675,7 @@ fun CoverFlorisKeyboardSurface(
                                             when {
                                                 keyItem.action == CoverKeyAction.ClearOrUndo -> {
                                                     if (effectiveBeforeCursor.isNotEmpty()) {
-                                                        lastClearedText = effectiveBeforeCursor
+                                                        lastClearedText = if (isSensitive) null else effectiveBeforeCursor
                                                         internalBuffer = ""
                                                         inputManager.resetT9Composing()
                                                         if (onClearOverride != null) {
