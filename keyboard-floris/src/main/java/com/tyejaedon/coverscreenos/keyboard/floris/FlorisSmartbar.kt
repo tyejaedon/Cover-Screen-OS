@@ -268,27 +268,33 @@ fun CoverKeyboardTopBar(
             if (activeMode == CoverLayoutMode.T9_PREDICTIVE && onT9PredictiveToggle != null) {
                 Box(
                     modifier = Modifier
-                        .height(26.dp)
-                        .clip(RoundedCornerShape(13.dp))
-                        .background(
-                            if (isT9Predictive) themePalette.actionKeyBackground.copy(alpha = 0.18f)
-                            else themePalette.functionalKeyBackground
-                        )
-                        .clickable {
+                        .height(34.dp)
+                        .clickable(role = Role.Button) {
                             onHaptic()
                             onT9PredictiveToggle()
                         }
-                        .padding(horizontal = 8.dp)
                         .testTag("t9_prediction_mode_toggle"),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = if (isT9Predictive) "T9" else "Abc",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (isT9Predictive) themePalette.actionKeyBackground
-                        else themePalette.functionalKeyForeground
-                    )
+                    Box(
+                        modifier = Modifier
+                            .height(26.dp)
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(
+                                if (isT9Predictive) themePalette.actionKeyBackground.copy(alpha = 0.18f)
+                                else themePalette.functionalKeyBackground
+                            )
+                            .padding(horizontal = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (isT9Predictive) "T9" else "Abc",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isT9Predictive) themePalette.actionKeyBackground
+                            else themePalette.functionalKeyForeground
+                        )
+                    }
                 }
             }
 
@@ -401,9 +407,10 @@ private fun SmartbarIconButton(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
+    // 38x34dp hit area (full strip height); the glyph stays compact.
     Box(
         modifier = modifier
-            .size(30.dp)
+            .size(width = 38.dp, height = 34.dp)
             .clip(CircleShape)
             .clickable(role = Role.Button, onClickLabel = contentDescription, onClick = onClick),
         contentAlignment = Alignment.Center
@@ -507,32 +514,39 @@ private fun FlorisCandidateChip(
         themePalette.candidateChipForeground
     }
 
+    // Outer box spans the full 34dp strip height as the touch target; the pill is visual only.
     Box(modifier = Modifier.padding(horizontal = 2.dp)) {
         Box(
             modifier = Modifier
-                .defaultMinSize(minWidth = 44.dp, minHeight = 26.dp)
-                .clip(RoundedCornerShape(13.dp))
-                .background(bg)
+                .defaultMinSize(minWidth = 48.dp, minHeight = 34.dp)
                 .combinedClickable(
                     role = Role.Button,
                     onClick = onClick,
                     onLongClick = if (onLearn != null || onSuppress != null) {
                         { menuExpanded = true }
                     } else null
-                )
-                .padding(horizontal = 10.dp, vertical = 3.dp),
+                ),
             contentAlignment = Alignment.Center
         ) {
-            Text(
-                text = label,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = LocalTextStyle.current.copy(
-                    fontSize = 14.sp,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                    color = fg
+            Box(
+                modifier = Modifier
+                    .defaultMinSize(minWidth = 44.dp, minHeight = 26.dp)
+                    .clip(RoundedCornerShape(13.dp))
+                    .background(bg)
+                    .padding(horizontal = 10.dp, vertical = 3.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = LocalTextStyle.current.copy(
+                        fontSize = 14.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = fg
+                    )
                 )
-            )
+            }
         }
         DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
             if (onLearn != null) {

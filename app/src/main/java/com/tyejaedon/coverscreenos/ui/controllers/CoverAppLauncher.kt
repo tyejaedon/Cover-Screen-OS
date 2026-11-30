@@ -3,8 +3,10 @@ package com.tyejaedon.coverscreenos.ui.controllers
 import android.app.ActivityOptions
 import android.app.KeyguardManager
 import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.hardware.display.DisplayManager
 import android.util.Log
@@ -226,35 +228,36 @@ object CoverAppLauncher {
             return false
         }
 
-        // Entry launcher Intent resolved by PackageManager for the target app.
-        val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName)
+        // Entry launcher Intent resolved by PackageManager for the target app (with queryIntentActivities fallback).
+        val launchIntent = resolveLaunchIntentForPackage(context.packageManager, packageName)
         if (launchIntent == null) {
             logWarning("No launch intent found for package $packageName")
             return false
         }
 
-        // Component metadata used to detect package-visibility filtering and disabled/private activities.
+        // Component metadata used to detect explicitly disabled or unexported activities.
         val launchActivityInfo = resolveLaunchActivityInfo(
             context = context,
             packageName = packageName,
             launchIntent = launchIntent
         )
-        if (launchActivityInfo == null) {
+        if (launchActivityInfo == null && launchIntent.component == null) {
             logWarning(
                 "Launch blocked because no activity info resolved for package $packageName " +
-                    "(component=${launchIntent.component?.flattenToShortString()}). " +
-                    "This is usually package-visibility filtering."
+                    "(component=${launchIntent.component?.flattenToShortString()})."
             )
             return false
         }
 
-        if (!launchActivityInfo.enabled) {
-            logWarning("Launch blocked because activity is disabled for package $packageName")
-            return false
-        }
-        if (!launchActivityInfo.exported) {
-            logWarning("Launch blocked because activity is not exported for package $packageName")
-            return false
+        if (launchActivityInfo != null) {
+            if (!isLaunchComponentEnabled(context.packageManager, launchActivityInfo)) {
+                logWarning("Launch blocked because activity is disabled for package $packageName")
+                return false
+            }
+            if (!launchActivityInfo.exported) {
+                logWarning("Launch blocked because activity is not exported for package $packageName")
+                return false
+            }
         }
 
         // Apply task stack flags:
@@ -270,7 +273,12 @@ object CoverAppLauncher {
 
         return try {
             // Dispatch before suppressing the launcher so the target takes focus cleanly.
-            activityLaunchExecutor.launch(context, launchIntent, launchDisplayId)
+            dispatchLaunchWithDisplayFallback(
+                context = context,
+                launchIntent = launchIntent,
+                launchDisplayId = launchDisplayId,
+                activityLaunchExecutor = activityLaunchExecutor
+            )
 
             // Suppress the overlay UI so the launched cover app receives input focus.
             val hideIntent = ForegroundService.createHideOverlayIntent(context, packageName)
@@ -280,11 +288,101 @@ object CoverAppLauncher {
             logWarning("Launch target missing for $packageName on display $launchDisplayId: ${error.message}")
             false
         } catch (error: SecurityException) {
-            logWarning("Launch blocked by security policy for $packageName on display $launchDisplayId: ${error.message}")
+            logWarning("Launch blocked by system security policy for $packageName on display $launchDisplayId: ${error.message}")
             false
         } catch (error: RuntimeException) {
-            logWarning("Unexpected launch failure for $packageName on display $launchDisplayId: ${error.message}")
+            logWarning("Launch blocked by system runtime policy for $packageName on display $launchDisplayId: ${error.message}")
             false
+        }
+    }
+
+    /**
+     * Dispatches [launchIntent] onto [launchDisplayId], retrying once on the same display with
+     * `FLAG_ACTIVITY_MULTIPLE_TASK` if reparenting an existing task from another display is
+     * rejected by Android's windowing policy.
+     */
+    private fun dispatchLaunchWithDisplayFallback(
+        context: Context,
+        launchIntent: Intent,
+        launchDisplayId: Int,
+        activityLaunchExecutor: ActivityLaunchExecutor
+    ) {
+        try {
+            activityLaunchExecutor.launch(context, launchIntent, launchDisplayId)
+        } catch (primaryError: RuntimeException) {
+            if (primaryError is ActivityNotFoundException) throw primaryError
+            val retryIntent = runCatching { Intent(launchIntent) }.getOrDefault(launchIntent).apply {
+                runCatching {
+                    flags = (flags and Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED.inv()) or
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_MULTIPLE_TASK
+                }
+            }
+            logWarning(
+                "Primary launch failed on display $launchDisplayId (${primaryError.message}); " +
+                    "retrying with FLAG_ACTIVITY_MULTIPLE_TASK"
+            )
+            activityLaunchExecutor.launch(context, retryIntent, launchDisplayId)
+        }
+    }
+
+    /**
+     * Resolves a launchable [Intent] for [packageName], falling back from `getLaunchIntentForPackage`
+     * to explicit `queryIntentActivities` lookups for `CATEGORY_LAUNCHER` and `CATEGORY_INFO`.
+     */
+    private fun resolveLaunchIntentForPackage(
+        packageManager: PackageManager,
+        packageName: String
+    ): Intent? {
+        runCatching { packageManager.getLaunchIntentForPackage(packageName) }
+            .getOrNull()
+            ?.let { return it }
+
+        val candidateCategories = listOf(Intent.CATEGORY_LAUNCHER, Intent.CATEGORY_INFO)
+        for (category in candidateCategories) {
+            val queryIntent = runCatching {
+                Intent(Intent.ACTION_MAIN).apply {
+                    addCategory(category)
+                    `package` = packageName
+                }
+            }.getOrNull() ?: continue
+            val candidates = runCatching {
+                packageManager.queryIntentActivities(queryIntent, PackageManager.MATCH_DEFAULT_ONLY)
+                    .ifEmpty { packageManager.queryIntentActivities(queryIntent, 0) }
+            }.getOrDefault(emptyList())
+
+            val matched = candidates.firstOrNull { resolveInfo ->
+                val info = resolveInfo.activityInfo ?: return@firstOrNull false
+                info.exported && isLaunchComponentEnabled(packageManager, info)
+            }?.activityInfo
+
+            if (matched != null) {
+                return runCatching {
+                    Intent(Intent.ACTION_MAIN).apply {
+                        addCategory(category)
+                        component = ComponentName(matched.packageName, matched.name)
+                    }
+                }.getOrNull()
+            }
+        }
+        return null
+    }
+
+    /** Evaluates runtime `ComponentEnabledSetting` before falling back to manifest `ActivityInfo.enabled`. */
+    private fun isLaunchComponentEnabled(
+        packageManager: PackageManager,
+        activityInfo: ActivityInfo
+    ): Boolean {
+        val state = runCatching {
+            val component = ComponentName(activityInfo.packageName, activityInfo.name)
+            packageManager.getComponentEnabledSetting(component)
+        }.getOrNull()
+        return when (state) {
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> true
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER,
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED -> false
+            else -> activityInfo.enabled
         }
     }
 
@@ -319,14 +417,15 @@ object CoverAppLauncher {
         return defaultDisplay?.displayId ?: Display.DEFAULT_DISPLAY
     }
 
-    /** Resolves target [android.content.pm.ActivityInfo] under `MATCH_DEFAULT_ONLY` visibility rules. */
+    /** Resolves target [android.content.pm.ActivityInfo], falling back from `MATCH_DEFAULT_ONLY` to `0`. */
     private fun resolveLaunchActivityInfo(
         context: Context,
         packageName: String,
         launchIntent: Intent
-    ): android.content.pm.ActivityInfo? {
+    ): ActivityInfo? {
         return runCatching {
             launchIntent.resolveActivityInfo(context.packageManager, PackageManager.MATCH_DEFAULT_ONLY)
+                ?: launchIntent.resolveActivityInfo(context.packageManager, 0)
         }.onFailure { error ->
             logWarning("ResolveActivityInfo failed for $packageName: ${error.message}")
         }.getOrNull()

@@ -161,9 +161,13 @@ class CoverAccessibilityService : AccessibilityService() {
                     hasLaunchedAppWindow = true
                 }
 
-                // Track any non-home, non-system user application window (e.g., permission dialogs, OAuth tabs, chained activities).
+                val isRecentPackageWithRecentsForeground =
+                    windowPkg == latestForegroundPackage &&
+                        CoverHomeSurfaceMatcher.isRecentsSurfaceClassName(latestForegroundClassName)
+
+                // Track any non-home, non-system user application window (e.g., permission dialogs, OAuth tabs, chained activities, or active Recents).
                 if (window.type == AccessibilityWindowInfo.TYPE_APPLICATION &&
-                    isUserForegroundApplicationPackage(windowPkg, windowTitle) &&
+                    (isRecentPackageWithRecentsForeground || isUserForegroundApplicationPackage(windowPkg, windowTitle)) &&
                     window.layer > highestUserAppLayer
                 ) {
                     highestUserAppLayer = window.layer
@@ -171,10 +175,11 @@ class CoverAccessibilityService : AccessibilityService() {
                 }
 
                 // Track the top-most (highest z-order layer) cover-home application or named SystemUI cover window.
-                val isCoverHomeWindowType = window.type == AccessibilityWindowInfo.TYPE_APPLICATION ||
-                    (window.type == AccessibilityWindowInfo.TYPE_SYSTEM &&
-                        (windowPkg == "com.android.systemui" || windowPkg == "com.samsung.android.app.aodservice") &&
-                        !CoverHomeSurfaceMatcher.isKnownTransientSystemUiOverlayClass(windowTitle))
+                val isCoverHomeWindowType = !isRecentPackageWithRecentsForeground &&
+                    (window.type == AccessibilityWindowInfo.TYPE_APPLICATION ||
+                        (window.type == AccessibilityWindowInfo.TYPE_SYSTEM &&
+                            (windowPkg == "com.android.systemui" || windowPkg == "com.samsung.android.app.aodservice") &&
+                            !CoverHomeSurfaceMatcher.isKnownTransientSystemUiOverlayClass(windowTitle)))
                 if (isCoverHomeWindowType && window.layer > highestHomeLayer) {
                     val isNamedCoverSystemUiTitle = windowTitle.equals("System UI", ignoreCase = true) ||
                         (windowTitle != null && (
@@ -302,6 +307,11 @@ class CoverAccessibilityService : AccessibilityService() {
         /** @see CoverAccessibilityService.setLauncherTouchable */
         fun setLauncherTouchableOnActiveService(touchable: Boolean) {
             activeServiceRef?.get()?.setLauncherTouchable(touchable)
+        }
+
+        /** @see CoverAccessibilityService.setLauncherImeFocusable */
+        fun setLauncherImeFocusableOnActiveService(focusable: Boolean) {
+            activeServiceRef?.get()?.setLauncherImeFocusable(focusable)
         }
 
         /** @see CoverAccessibilityService.launcherActiveDisplayId */
@@ -660,6 +670,11 @@ class CoverAccessibilityService : AccessibilityService() {
     /** Returns `true` when [launcherSurface] is actively attached to its display window. */
     fun isLauncherAttached(): Boolean = launcherSurface?.isAttached() == true
 
+    /** Updates whether [launcherSurface] can accept IME focus for system keyboard input. */
+    fun setLauncherImeFocusable(focusable: Boolean) {
+        launcherSurface?.setImeFocusable(focusable)
+    }
+
     /** Safely detaches [launcherSurface] and any companion gesture bar, clearing local references. */
     private fun detachLauncherSurface(reason: String) {
         detachGestureBar(reason = reason)
@@ -709,7 +724,12 @@ class CoverAccessibilityService : AccessibilityService() {
         )
         val attached = barSurface.attach(display = coverDisplay, windowConfig = config) {
             CoverBottomGestureBar(
-                onHomeGesture = { ForegroundService.requestOverlayReclaim(reason = "gesture_bar_home") },
+                onHomeGesture = {
+                    if (!shouldThrottleGlobalAction()) {
+                        performGlobalAction(GLOBAL_ACTION_HOME)
+                    }
+                    ForegroundService.requestOverlayReclaim(reason = "gesture_bar_home")
+                },
                 onRecentsGesture = { ForegroundService.requestCoverRecents() },
                 onBackGesture = {
                     if (!shouldThrottleGlobalAction()) {
@@ -772,21 +792,36 @@ class CoverAccessibilityService : AccessibilityService() {
         if (foregroundPackage == this.packageName) return
 
         val nowElapsedMs = SystemClock.elapsedRealtime()
+        // If we are currently in native Recents and the same package emits a transient
+        // non-Activity / null class event (e.g., scrolling or animation inside Recents),
+        // preserve the Recents class name so reclaim/resume logic does not mistake it for Home.
+        val isStayingInSameRecentsPackage =
+            latestForegroundPackage == foregroundPackage &&
+                CoverHomeSurfaceMatcher.isRecentsSurfaceClassName(latestForegroundClassName) &&
+                (foregroundClassName == null ||
+                    (!CoverHomeSurfaceMatcher.isSubscreenHomeClassName(foregroundClassName) &&
+                        !foregroundClassName.endsWith("Activity")))
+        val effectiveClassName = if (isStayingInSameRecentsPackage) {
+            latestForegroundClassName
+        } else {
+            foregroundClassName
+        }
+
         val isSameForegroundPackage = latestForegroundPackage == foregroundPackage &&
-            (foregroundClassName == null || latestForegroundClassName == foregroundClassName)
+            (effectiveClassName == null || latestForegroundClassName == effectiveClassName)
         val shouldRefreshForegroundTimestamp = !isSameForegroundPackage ||
             (nowElapsedMs - latestForegroundEventElapsedMs) >= FOREGROUND_EVENT_REFRESH_MIN_INTERVAL_MS
         if (shouldRefreshForegroundTimestamp) {
             latestForegroundPackage = foregroundPackage
-            latestForegroundClassName = foregroundClassName
+            latestForegroundClassName = effectiveClassName
             latestForegroundEventElapsedMs = nowElapsedMs
         }
 
         val eventTypeName = eventTypeToName(event.eventType)
-        if (shouldTrackAsUserForegroundApp(foregroundPackage, foregroundClassName)) {
+        if (shouldTrackAsUserForegroundApp(foregroundPackage, effectiveClassName)) {
             lastKnownUserAppPackage = foregroundPackage
             lastKnownUserAppElapsedMs = nowElapsedMs
-            if (!CoverHomeSurfaceMatcher.isRecentsSurfaceClassName(foregroundClassName)) {
+            if (!CoverHomeSurfaceMatcher.isRecentsSurfaceClassName(effectiveClassName)) {
                 ForegroundService.recordRecentCoverApp(foregroundPackage)
             }
         }
@@ -811,9 +846,9 @@ class CoverAccessibilityService : AccessibilityService() {
             return
         }
 
-        if (!shouldRequestOverlayReclaim(foregroundPackage, foregroundClassName)) {
-            if (isTransientSystemUiPackage(foregroundPackage, foregroundClassName)) {
-                logReclaimDecision(eventTypeName, foregroundPackage, "skip_transient_system_ui", "class=$foregroundClassName")
+        if (!shouldRequestOverlayReclaim(foregroundPackage, effectiveClassName)) {
+            if (isTransientSystemUiPackage(foregroundPackage, effectiveClassName)) {
+                logReclaimDecision(eventTypeName, foregroundPackage, "skip_transient_system_ui", "class=$effectiveClassName")
             }
             resetReclaimCandidate()
             return
@@ -823,7 +858,7 @@ class CoverAccessibilityService : AccessibilityService() {
             reclaimCandidatePackage = foregroundPackage
             reclaimCandidateSinceElapsedMs = nowElapsedMs
             logReclaimDecision(eventTypeName, foregroundPackage, "candidate_started")
-            scheduleDelayedReclaimCheck(foregroundPackage, foregroundClassName)
+            scheduleDelayedReclaimCheck(foregroundPackage, effectiveClassName)
             return
         }
 

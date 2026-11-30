@@ -471,7 +471,7 @@ private fun AppGridPlaceholderTile() {
  * and single-line label backed by a translucent pill for contrast over arbitrary wallpapers.
  */
 @Composable
-private fun AppGridTile(
+internal fun AppGridTile(
     app: AppModel,
     onClick: () -> Unit,
     hazeState: HazeState? = null

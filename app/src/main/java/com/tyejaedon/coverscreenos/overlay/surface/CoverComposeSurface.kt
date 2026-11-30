@@ -292,6 +292,48 @@ internal class CoverComposeSurface(
         }
     }
 
+    /**
+     * Toggles [WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE] so an embedded `BasicTextField`
+     * can bind the user's preferred system IME while search is open in `SYSTEM_IME` mode,
+     * and restores non-focusable overlay behavior otherwise.
+     */
+    fun setImeFocusable(focusable: Boolean): Boolean {
+        val view = composeView ?: return false
+        val manager = windowManager
+        val params = layoutParams
+        if (manager == null || params == null) return false
+
+        val previousFlags = params.flags
+        val previousSoftInputMode = params.softInputMode
+        val updatedFlags = if (focusable) {
+            previousFlags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+        } else {
+            previousFlags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        }
+        val updatedSoftInputMode = if (focusable) {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
+        } else {
+            WindowManager.LayoutParams.SOFT_INPUT_STATE_UNSPECIFIED
+        }
+        if (previousFlags == updatedFlags && previousSoftInputMode == updatedSoftInputMode) {
+            return true
+        }
+
+        params.flags = updatedFlags
+        params.softInputMode = updatedSoftInputMode
+        return try {
+            manager.updateViewLayout(view, params)
+            true
+        } catch (error: RuntimeException) {
+            params.flags = previousFlags
+            params.softInputMode = previousSoftInputMode
+            Log.e(logTag, "Unable to update IME focusable flag", error)
+            false
+        }
+    }
+
     /** Returns the [Display] ID to which this surface is currently attached, or `null`. */
     fun activeDisplayId(): Int? = activeDisplayId
 

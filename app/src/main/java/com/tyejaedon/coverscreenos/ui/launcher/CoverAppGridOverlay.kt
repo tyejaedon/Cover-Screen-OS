@@ -256,8 +256,10 @@ fun CoverAppGridOverlay(
     val notifications by CoverNotificationListenerService.activeNotificationsFlow().collectAsState()
     // Active search filter shared across the search overlay (T9/IME/voice) and app grid pagination.
     var searchQuery by remember { mutableStateOf("") }
-    // Tracks whether the built-in T9 keyboard panel should remain expanded inside the search overlay.
-    var isCoverKeyboardVisible by remember { mutableStateOf(true) }
+    // Tracks whether the built-in Cover keyboard panel should remain expanded inside the search overlay.
+    var isCoverKeyboardVisible by remember(keyboardStrategy) {
+        mutableStateOf(keyboardStrategy == KeyboardStrategy.T9)
+    }
 
     // Prewarm icon bitmaps into LRU (and disk thumbnail cache) in small IO batches to avoid spikes.
     LaunchedEffect(apps) {
@@ -278,16 +280,16 @@ fun CoverAppGridOverlay(
     val dockApps = remember(apps, dockPackageSlots) {
         resolveDockSlots(apps = apps, dockPackageSlots = dockPackageSlots)
     }
-    // Scanned apps matching searchQuery, later chunked into 4x3 pages.
+    // Scanned apps matching searchQuery, displayed inside the search overlay area.
     val filteredApps = remember(apps, searchQuery) {
         filterAppsForSearchQuery(
             apps = apps,
             query = searchQuery
         )
     }
-    // Paginated 12-item (4x3) slices of filteredApps, always keeping at least one page for empty state.
-    val appPages = remember(filteredApps) {
-        if (filteredApps.isEmpty()) listOf(emptyList()) else filteredApps.chunked(APPS_PER_GRID_PAGE)
+    // Paginated 12-item (4x3) slices of all apps (never overwritten by search results).
+    val appPages = remember(apps) {
+        if (apps.isEmpty()) listOf(emptyList()) else apps.chunked(APPS_PER_GRID_PAGE)
     }
     // Total pager pages across fixed panels + app grid, and lock-restricted reachable page count.
     val totalPageCount = FIRST_APP_GRID_PAGE_INDEX + appPages.size
@@ -382,6 +384,7 @@ fun CoverAppGridOverlay(
                         totalPageCount = accessiblePageCount,
                         batteryStatus = batteryStatus,
                         searchQuery = searchQuery,
+                        filteredApps = filteredApps,
                         onSearchQueryChanged = { updatedQuery ->
                             searchQuery = updatedQuery.take(SEARCH_QUERY_MAX_LENGTH)
                         },
@@ -443,6 +446,7 @@ private fun InteractiveSection(
     totalPageCount: Int,
     batteryStatus: BatteryStatusSnapshot?,
     searchQuery: String,
+    filteredApps: List<AppModel>,
     onSearchQueryChanged: (String) -> Unit,
     isCoverKeyboardVisible: Boolean,
     onCoverKeyboardVisibilityChanged: (Boolean) -> Unit,
@@ -562,6 +566,8 @@ private fun InteractiveSection(
 
     fun returnToLockscreenFromWidgetTile() {
         dismissSearchInput()
+        onSearchQueryChanged("")
+        voiceHintMessage = null
         isWidgetTileVisible = false
         uiScope.launch {
             if (pagerState.currentPage != LOCK_PAGER_PAGE_INDEX) {
@@ -576,6 +582,8 @@ private fun InteractiveSection(
         onDismissRecents()
         if (isWidgetTileVisible) {
             dismissSearchInput()
+            onSearchQueryChanged("")
+            voiceHintMessage = null
             isWidgetTileVisible = false
         }
         if (pagerState.currentPage > LOCK_PAGER_PAGE_INDEX) {
@@ -584,15 +592,30 @@ private fun InteractiveSection(
     }
 
     // Reset focus, soft keyboard, and voice listening cleanly whenever the search tile toggles.
-    LaunchedEffect(isWidgetTileVisible) {
+    LaunchedEffect(isWidgetTileVisible, keyboardStrategy) {
         if (!isWidgetTileVisible) {
             dismissSearchInput()
             return@LaunchedEffect
         }
-        focusManager.clearFocus(force = true)
-        keyboardController?.hide()
-        onCoverKeyboardVisibilityChanged(true)
         voiceInputHandle.stopListening()
+        if (keyboardStrategy == KeyboardStrategy.T9) {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+            onCoverKeyboardVisibilityChanged(true)
+        } else {
+            onCoverKeyboardVisibilityChanged(false)
+        }
+    }
+
+    // Allow the overlay window to accept IME focus only while search is open with SYSTEM_IME.
+    androidx.compose.runtime.DisposableEffect(isWidgetTileVisible, keyboardStrategy) {
+        val imeFocusable = isWidgetTileVisible && keyboardStrategy == KeyboardStrategy.SYSTEM_IME
+        com.tyejaedon.coverscreenos.overlay.CoverAccessibilityService
+            .setLauncherImeFocusableOnActiveService(imeFocusable)
+        onDispose {
+            com.tyejaedon.coverscreenos.overlay.CoverAccessibilityService
+                .setLauncherImeFocusableOnActiveService(false)
+        }
     }
 
     // Symmetric with the T9 path's onCoverKeyboardVisibilityChanged(true): when the
@@ -902,11 +925,23 @@ private fun InteractiveSection(
                 ) {
                     WidgetGridPageTile(
                         searchQuery = searchQuery,
+                        filteredApps = filteredApps,
+                        onAppSelected = { app ->
+                            returnToLockscreenFromWidgetTile()
+                            onAppSelected(app)
+                        },
                         onQueryChanged = { updatedQuery ->
                             onSearchQueryChanged(updatedQuery.take(SEARCH_QUERY_MAX_LENGTH))
                             voiceHintMessage = null
                         },
-                        onSearchFieldTapped = { onCoverKeyboardVisibilityChanged(true) },
+                        onSearchFieldTapped = {
+                            if (keyboardStrategy == KeyboardStrategy.T9) {
+                                onCoverKeyboardVisibilityChanged(true)
+                            } else {
+                                searchFieldFocusRequester.requestFocus()
+                                keyboardController?.show()
+                            }
+                        },
                         onVoiceInputTap = {
                             if (ContextCompat.checkSelfPermission(
                                     context,
@@ -980,26 +1015,29 @@ private fun InteractiveSection(
                     )
                 }
 
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = isRecentsVisible && !isDeviceLocked,
-                    enter = slideInVertically(initialOffsetY = { fullHeight -> fullHeight }) + fadeIn(),
-                    exit = slideOutVertically(targetOffsetY = { fullHeight -> fullHeight }) + fadeOut(),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    CoverRecentsPanelTile(
-                        recentApps = recentApps,
-                        notifications = notifications,
-                        onAppSelected = { app ->
-                            onDismissRecents()
-                            dismissSearchInput()
-                            onAppSelected(app)
-                        },
-                        onDismissApp = onDismissRecentApp,
-                        onClearAll = onClearAllRecentApps,
-                        onDismissPanel = onDismissRecents,
-                        hazeState = hazeState,
+                // Cover-Screen-OS custom Recents carousel is disabled for now in favor of native system Recents.
+                if (false) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = isRecentsVisible && !isDeviceLocked,
+                        enter = slideInVertically(initialOffsetY = { fullHeight -> fullHeight }) + fadeIn(),
+                        exit = slideOutVertically(targetOffsetY = { fullHeight -> fullHeight }) + fadeOut(),
                         modifier = Modifier.fillMaxSize()
-                    )
+                    ) {
+                        CoverRecentsPanelTile(
+                            recentApps = recentApps,
+                            notifications = notifications,
+                            onAppSelected = { app ->
+                                onDismissRecents()
+                                dismissSearchInput()
+                                onAppSelected(app)
+                            },
+                            onDismissApp = onDismissRecentApp,
+                            onClearAll = onClearAllRecentApps,
+                            onDismissPanel = onDismissRecents,
+                            hazeState = hazeState,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
 
                 GridPageLetterTooltip(
