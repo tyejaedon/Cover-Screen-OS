@@ -290,6 +290,53 @@ class CoverAppLauncherTest {
         }
     }
 
+    @Test
+    fun `launchPackageOnDisplay honors COMPONENT_ENABLED_STATE_ENABLED when manifest enabled is false`() {
+        val launchIntent = mockk<Intent>(relaxed = true)
+        val activityInfo = createActivityInfo(enabled = false, exported = true)
+        stubLaunchableActivity(launchIntent = launchIntent, activityInfo = activityInfo)
+        every {
+            packageManager.getComponentEnabledSetting(any())
+        } returns PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+
+        val launchExecutor = RecordingLaunchExecutor()
+        val launched = CoverAppLauncher.launchPackageOnDisplay(
+            context = context,
+            packageName = PACKAGE_NAME,
+            displayId = EXPLICIT_DISPLAY_ID,
+            activityLaunchExecutor = launchExecutor
+        )
+
+        assertTrue(launched)
+        assertEquals(EXPLICIT_DISPLAY_ID, launchExecutor.lastLaunchDisplayId)
+    }
+
+    @Test
+    fun `launchPackageOnDisplay retries on same display after primary SecurityException`() {
+        val launchIntent = mockk<Intent>(relaxed = true)
+        stubLaunchableActivity(launchIntent = launchIntent)
+
+        val retryExecutor = object : CoverAppLauncher.ActivityLaunchExecutor {
+            var attempts = 0
+            override fun launch(context: Context, launchIntent: Intent, launchDisplayId: Int) {
+                attempts++
+                if (attempts == 1) {
+                    throw SecurityException("Cannot reparent task from default display")
+                }
+            }
+        }
+
+        val launched = CoverAppLauncher.launchPackageOnDisplay(
+            context = context,
+            packageName = PACKAGE_NAME,
+            displayId = EXPLICIT_DISPLAY_ID,
+            activityLaunchExecutor = retryExecutor
+        )
+
+        assertTrue(launched)
+        assertEquals(2, retryExecutor.attempts)
+    }
+
     private fun stubLaunchableActivity(
         launchIntent: Intent,
         activityInfo: ActivityInfo = createActivityInfo(enabled = true, exported = true)
@@ -302,6 +349,8 @@ class CoverAppLauncherTest {
 
     private fun createActivityInfo(enabled: Boolean, exported: Boolean): ActivityInfo {
         return ActivityInfo().apply {
+            this.packageName = PACKAGE_NAME
+            this.name = "$PACKAGE_NAME.MainActivity"
             this.enabled = enabled
             this.exported = exported
         }
