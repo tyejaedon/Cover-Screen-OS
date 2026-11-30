@@ -58,7 +58,7 @@ internal fun rememberCoverDisplayPolishSpec(): CoverDisplayPolishSpec {
     val cutoutStart = cutoutInsets.calculateStartPadding(layoutDirection)
     val cutoutEnd = cutoutInsets.calculateEndPadding(layoutDirection)
 
-    return remember(containerHeightPx, cutoutTop, cutoutBottom, cutoutStart, cutoutEnd) {
+    return remember(containerHeightPx, density, cutoutTop, cutoutBottom, cutoutStart, cutoutEnd) {
         // Bucket cover displays by height so status chips and dock padding stay proportional.
         when {
             containerHeightDp <= 680.dp -> CoverDisplayPolishSpec(

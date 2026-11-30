@@ -41,6 +41,14 @@ internal object LauncherSettingsJson {
             "coverKeyboardStrategyByPackage",
             JSONObject(settings.coverKeyboardStrategyByPackage.mapValues { it.value.name })
         )
+        put("hapticStrength", settings.hapticStrength.name)
+        put("keyPressSoundEnabled", settings.keyPressSoundEnabled)
+        put("suggestionStripVisible", settings.suggestionStripVisible)
+        put("autocorrectEnabled", settings.autocorrectEnabled)
+        put("popupKeyPreviewEnabled", settings.popupKeyPreviewEnabled)
+        put("keyboardExtraHeightDp", settings.keyboardExtraHeightDp)
+        put("keyboardOneHandedEnabled", settings.keyboardOneHandedEnabled)
+        put("keyboardOneHandedAnchor", settings.keyboardOneHandedAnchor.name)
         put("widgetIds", JSONArray(settings.widgetIds))
     }.toString(2)
 
@@ -149,6 +157,14 @@ internal object LauncherSettingsJson {
             keyboardModeByPackage = savedModes,
             defaultCoverAppKeyboardStrategy = defaultCoverAppStrategy,
             coverKeyboardStrategyByPackage = savedCoverStrategies,
+            hapticStrength = if (json.has("hapticStrength")) enumValue(json.getString("hapticStrength")) else HapticStrength.Standard,
+            keyPressSoundEnabled = if (json.has("keyPressSoundEnabled")) json.getBoolean("keyPressSoundEnabled") else false,
+            suggestionStripVisible = if (json.has("suggestionStripVisible")) json.getBoolean("suggestionStripVisible") else true,
+            autocorrectEnabled = if (json.has("autocorrectEnabled")) json.getBoolean("autocorrectEnabled") else true,
+            popupKeyPreviewEnabled = if (json.has("popupKeyPreviewEnabled")) json.getBoolean("popupKeyPreviewEnabled") else true,
+            keyboardExtraHeightDp = if (json.has("keyboardExtraHeightDp")) json.getDouble("keyboardExtraHeightDp").toFloat() else COMPACT_EXTRA_KEY_HEIGHT_DP,
+            keyboardOneHandedEnabled = if (json.has("keyboardOneHandedEnabled")) json.getBoolean("keyboardOneHandedEnabled") else false,
+            keyboardOneHandedAnchor = if (json.has("keyboardOneHandedAnchor")) enumValue(json.getString("keyboardOneHandedAnchor")) else KeyboardAnchor.Left,
             widgetIds = decodedWidgetIds
         )
     }

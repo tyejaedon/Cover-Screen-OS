@@ -33,10 +33,13 @@ internal data class EditorFieldProfile(
                 inputClass == InputType.TYPE_CLASS_DATETIME
 
             // True for numeric PINs and classic/web password fields so suggestions and key popups stay off.
-            val isPasswordField = variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD ||
-                variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
-                variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
-                variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+            val isPasswordField = (inputClass == InputType.TYPE_CLASS_NUMBER &&
+                variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD) ||
+                (inputClass == InputType.TYPE_CLASS_TEXT && (
+                    variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+                        variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
+                        variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+                    ))
 
             return EditorFieldProfile(
                 isNumeric = isNumericClass,

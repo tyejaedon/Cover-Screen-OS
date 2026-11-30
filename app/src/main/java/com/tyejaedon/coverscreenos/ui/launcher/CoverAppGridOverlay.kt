@@ -266,9 +266,10 @@ fun CoverAppGridOverlay(
         if (targets.isEmpty()) return@LaunchedEffect
 
         withContext(Dispatchers.IO) {
-            targets.chunked(ICON_PREWARM_BATCH_SIZE).forEachIndexed { index, batch ->
+            val chunks = targets.chunked(ICON_PREWARM_BATCH_SIZE)
+            chunks.forEachIndexed { index, batch ->
                 batch.forEach { resolvePackageIconBitmap(context, packageManager, it.packageName) }
-                if (index < batch.size - 1) delay(ICON_PREWARM_BATCH_DELAY_MS.milliseconds)
+                if (index < chunks.lastIndex) delay(ICON_PREWARM_BATCH_DELAY_MS.milliseconds)
             }
         }
     }
@@ -301,8 +302,6 @@ fun CoverAppGridOverlay(
     )
 
 
-    // True when settled on an app-grid page; displayPolishSpec adapts chip/dock/cutout padding to cover size.
-    val isAppGridPage = pagerState.currentPage >= FIRST_APP_GRID_PAGE_INDEX
     val displayPolishSpec = rememberCoverDisplayPolishSpec()
 
     val hapticFeedback = LocalHapticFeedback.current

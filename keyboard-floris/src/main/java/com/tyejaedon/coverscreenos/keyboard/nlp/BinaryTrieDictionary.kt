@@ -190,9 +190,10 @@ class BinaryTrieDictionary(
         val prefixNode = readNode(currentOffset)
         queue.add(currentOffset to prefixNode.maxSubtreeFrequency)
 
+        val maxCollect = maxOf(limit * 4, 32)
         val results = mutableListOf<CandidateWord>() // Top predicted completions collected in priority order
 
-        while (!queue.isEmpty() && results.size < limit) {
+        while (!queue.isEmpty() && results.size < maxCollect) {
             val (nodeOffset, _) = queue.poll() ?: break
             val node = readNode(nodeOffset)
 
@@ -201,10 +202,10 @@ class BinaryTrieDictionary(
                     CandidateWord(
                         word = node.terminalWord,
                         score = node.frequency.toFloat(),
-                        isAutocorrectDefault = results.isEmpty() && node.terminalWord == normalized
+                        isAutocorrectDefault = false
                     )
                 )
-                if (results.size >= limit) break
+                if (results.size >= maxCollect) break
             }
 
             // Enqueue all existing children by iterating set bits in `node.childMask`
@@ -222,7 +223,14 @@ class BinaryTrieDictionary(
             }
         }
 
-        return results
+        results.sortByDescending { it.score }
+        return results.take(limit).mapIndexed { index, candidate ->
+            if (index == 0 && candidate.word == normalized) {
+                candidate.copy(isAutocorrectDefault = true)
+            } else {
+                candidate
+            }
+        }
     }
 
     /**

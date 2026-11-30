@@ -26,6 +26,7 @@ class DTWGlideDecoder(
         const val RESAMPLED_POINT_COUNT = 32
         /** Large sentinel cost initializing unreachable cells in the DTW alignment matrix. */
         private const val INFINITY_COST = 1e9f
+        private const val MAX_DTW_CANDIDATES = 300
 
         /**
          * Resamples any arbitrary list of continuous gesture points to [targetCount]
@@ -85,9 +86,10 @@ class DTWGlideDecoder(
         }
     }
 
-    // Pre-allocated scratch matrix (33 x 33) storing cumulative alignment costs dtwMatrix[i][j]
-    // between input point i and template point j to avoid heap allocations during swipe decoding.
-    private val dtwMatrix = Array(RESAMPLED_POINT_COUNT + 1) { FloatArray(33) }
+    // Thread-local scratch matrix to eliminate allocations and data races in hot DTW decoding loops
+    private val dtwMatrix = ThreadLocal.withInitial {
+        Array(RESAMPLED_POINT_COUNT + 1) { FloatArray(33) }
+    }
 
     /**
      * Decodes a raw swipe path into ranked word candidates.
@@ -108,15 +110,18 @@ class DTWGlideDecoder(
 
         if (startChars.isEmpty() || endChars.isEmpty()) return emptyList()
 
-        // Gather candidate words matching start and end letters from the dictionary
-        val candidateWords = mutableListOf<CandidateWordWithFreq>()
+        // Gather top-frequency candidate words matching start and end letters from the dictionary
+        val candidateHeap = java.util.PriorityQueue<CandidateWordWithFreq>(MAX_DTW_CANDIDATES + 1) { a, b ->
+            a.frequency.compareTo(b.frequency)
+        }
 
         for (startChar in startChars) {
             val startNode = dictionary.findNode(startChar.toString()) ?: continue
-            collectWordsEndingWith(startNode, endChars, candidateWords)
+            collectWordsEndingWith(startNode, endChars, candidateHeap, MAX_DTW_CANDIDATES)
         }
 
-        if (candidateWords.isEmpty()) return emptyList()
+        if (candidateHeap.isEmpty()) return emptyList()
+        val candidateWords = candidateHeap.toList()
 
         // Score each candidate word using DTW
         val scoredList = mutableListOf<CandidateWord>()
@@ -180,17 +185,27 @@ class DTWGlideDecoder(
     private fun collectWordsEndingWith(
         node: CompactTrieDictionary.TrieNode,
         endChars: List<Char>,
-        output: MutableList<CandidateWordWithFreq>
+        output: java.util.PriorityQueue<CandidateWordWithFreq>,
+        maxCandidates: Int
     ) {
         if (node.isTerminal && node.terminalWord != null) {
-            val lastChar = node.terminalWord!!.lastOrNull()?.lowercaseChar()
+            val word = node.terminalWord!!
+            val lastChar = word.lastOrNull()?.lowercaseChar()
             if (lastChar != null && lastChar in endChars) {
-                output.add(CandidateWordWithFreq(node.terminalWord!!, node.frequency))
+                if (output.size < maxCandidates) {
+                    output.add(CandidateWordWithFreq(word, node.frequency))
+                } else {
+                    val lowest = output.peek()
+                    if (lowest != null && node.frequency > lowest.frequency) {
+                        output.poll()
+                        output.add(CandidateWordWithFreq(word, node.frequency))
+                    }
+                }
             }
         }
 
         node.forEachChild { _, child ->
-            collectWordsEndingWith(child, endChars, output)
+            collectWordsEndingWith(child, endChars, output, maxCandidates)
         }
     }
 
@@ -214,15 +229,16 @@ class DTWGlideDecoder(
      * inside [dtwMatrix], allowing non-linear time stretching along the swipe path.
      */
     private fun computeDtwDistance(inputPoints: List<Offset>, templatePoints: List<Offset>): Float {
-        val n = inputPoints.size // Number of resampled user gesture points (typically 32)
-        val m = min(templatePoints.size, 32) // Number of template points clamped to scratch matrix width
+        val n = inputPoints.size
+        val m = min(templatePoints.size, 32)
+        val matrix = dtwMatrix.get()!!
 
         for (i in 0..n) {
             for (j in 0..m) {
-                dtwMatrix[i][j] = INFINITY_COST
+                matrix[i][j] = INFINITY_COST
             }
         }
-        dtwMatrix[0][0] = 0.0f
+        matrix[0][0] = 0.0f
 
         for (i in 1..n) {
             val pInput = inputPoints[i - 1]
@@ -233,18 +249,18 @@ class DTWGlideDecoder(
                 val cost = sqrt(dx * dx + dy * dy) // Euclidean distance between current sample pair
 
                 val minPrev = min(
-                    dtwMatrix[i - 1][j], // insertion (finger lingered/moved extra point)
+                    matrix[i - 1][j], // insertion
                     min(
-                        dtwMatrix[i][j - 1], // deletion (finger jumped past template point)
-                        dtwMatrix[i - 1][j - 1] // match (diagonal advance along both paths)
+                        matrix[i][j - 1], // deletion
+                        matrix[i - 1][j - 1] // match
                     )
                 )
 
-                dtwMatrix[i][j] = cost + minPrev
+                matrix[i][j] = cost + minPrev
             }
         }
 
-        return dtwMatrix[n][m]
+        return matrix[n][m]
     }
 
     private data class CandidateWordWithFreq(

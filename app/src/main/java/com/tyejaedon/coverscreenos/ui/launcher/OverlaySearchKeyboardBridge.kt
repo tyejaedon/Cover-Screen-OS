@@ -228,7 +228,7 @@ internal fun SearchFlorisKeyboardHost(
         initialMode = activeLayoutMode,
         candidates = candidates,
         onCandidateSelected = { candidate ->
-            bridge.commitCandidate(candidate)
+            bridge.commitCandidate(candidate, trailingSpace = !candidate.endsWith(" "))
             candidates = emptyList()
         },
         onDismissRequest = onDonePressed,

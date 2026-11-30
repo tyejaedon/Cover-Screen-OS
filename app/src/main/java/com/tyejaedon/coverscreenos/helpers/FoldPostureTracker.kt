@@ -1,7 +1,11 @@
 package com.tyejaedon.coverscreenos.helpers
 
 import android.content.Context
+import android.hardware.display.DisplayManager
+import android.os.Build
 import android.util.Log
+import android.view.Display
+import android.view.WindowManager
 import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
 import androidx.window.layout.WindowLayoutInfo
@@ -44,7 +48,7 @@ class FoldPostureTracker(
     // Host context passed to WindowInfoTracker to observe window/hinge layout events.
     private val context: Context,
     // Jetpack WindowManager handle that streams FoldingFeature hinge changes (injectable for tests).
-    private val windowInfoTracker: WindowInfoTracker = WindowInfoTracker.getOrCreate(context)
+    private val windowInfoTracker: WindowInfoTracker? = null
 ) {
 
     // Internal mutable hinge state; starts as CLOSED so the outer screen stays active until an unfold event arrives.
@@ -58,6 +62,20 @@ class FoldPostureTracker(
     // Active coroutine collecting windowLayoutInfo; kept non-null while listening so stopMonitoring() can cancel it.
     private var trackingJob: Job? = null
 
+    private fun resolveWindowContext(): Context {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !context.isUiContext) {
+            return runCatching {
+                val displayManager = context.getSystemService(DisplayManager::class.java)
+                val display = displayManager?.getDisplay(Display.DEFAULT_DISPLAY) ?: return@runCatching context
+                context.createDisplayContext(display).createWindowContext(
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                    null
+                )
+            }.getOrDefault(context)
+        }
+        return context
+    }
+
     /**
      * Starts listening for window layout / folding feature updates via
      * [WindowInfoTracker.windowLayoutInfo] inside [scope].
@@ -68,7 +86,9 @@ class FoldPostureTracker(
 
         trackingJob = scope.launch {
             try {
-                windowInfoTracker.windowLayoutInfo(context)
+                val trackerContext = resolveWindowContext()
+                val tracker = windowInfoTracker ?: WindowInfoTracker.getOrCreate(trackerContext)
+                tracker.windowLayoutInfo(trackerContext)
                     .catch { e ->
                         // Fall back to CLOSED so the cover screen stays usable if the stream errors.
                         Log.w(TAG, "WindowLayoutInfo flow error; defaulting to CLOSED posture", e)

@@ -92,8 +92,12 @@ object CoverAppLauncher {
     /**
      * Primary entry point to launch an app directly onto the secondary/cover display.
      */
-    fun launchAppOnCoverScreen(context: Context, appModel: AppModel): Boolean {
-        val coverDisplayId = resolveLaunchDisplayId(context = context, displayId = null)
+    fun launchAppOnCoverScreen(
+        context: Context,
+        appModel: AppModel,
+        displayId: Int? = null
+    ): Boolean {
+        val coverDisplayId = resolveLaunchDisplayId(context = context, displayId = displayId)
         return launchPackageOnDisplay(
             context = context,
             packageName = appModel.packageName,
@@ -253,14 +257,12 @@ object CoverAppLauncher {
             return false
         }
 
-        // Apply task stack isolation flags:
+        // Apply task stack flags:
         // - FLAG_ACTIVITY_NEW_TASK is required when launching from non-activity contexts.
-        // - FLAG_ACTIVITY_MULTIPLE_TASK isolates the task to the target display.
-        // - FLAG_ACTIVITY_CLEAR_TOP ensures a fresh launch state.
+        // - FLAG_ACTIVITY_RESET_TASK_IF_NEEDED resumes existing tasks cleanly instead of spawning duplicates.
         launchIntent.addFlags(
             Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_MULTIPLE_TASK or
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP
+                Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
         )
 
         // Final numeric display ID (cover display or fallback) passed to ActivityOptions.
@@ -272,7 +274,7 @@ object CoverAppLauncher {
 
             // Suppress the overlay UI so the launched cover app receives input focus.
             val hideIntent = ForegroundService.createHideOverlayIntent(context, packageName)
-            context.startService(hideIntent)
+            runCatching { context.startService(hideIntent) }
             true
         } catch (error: ActivityNotFoundException) {
             logWarning("Launch target missing for $packageName on display $launchDisplayId: ${error.message}")
@@ -302,6 +304,13 @@ object CoverAppLauncher {
 
         if (contextDisplayId != null && contextDisplayId != Display.INVALID_DISPLAY) {
             return contextDisplayId
+        }
+
+        val coverDisplayId = runCatching {
+            com.tyejaedon.coverscreenos.helpers.CoverDisplayHelper(context).getCoverDisplayId()
+        }.getOrNull()
+        if (coverDisplayId != null && coverDisplayId != Display.INVALID_DISPLAY) {
+            return coverDisplayId
         }
 
         // Last-resort DisplayManager lookup for Display.DEFAULT_DISPLAY if no cover/context display is set.

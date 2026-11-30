@@ -96,4 +96,18 @@ class BinaryTrieDictionaryTest {
         corruptBuffer.position(0)
         BinaryTrieDictionary(corruptBuffer)
     }
+
+    @Test
+    fun `predictForPrefix sorts terminal nodes by frequency descending`() {
+        val vocab = mapOf(
+            "app" to 100L,
+            "apple" to 5000L,
+            "application" to 2000L
+        )
+        val compactTrie = CompactTrieDictionary(vocab)
+        val binaryTrie = BinaryTrieDictionary(BinaryTrieDictionary.compile(compactTrie))
+
+        val completions = binaryTrie.predictForPrefix("app", 3).map { it.word }
+        assertEquals(listOf("apple", "application", "app"), completions)
+    }
 }
