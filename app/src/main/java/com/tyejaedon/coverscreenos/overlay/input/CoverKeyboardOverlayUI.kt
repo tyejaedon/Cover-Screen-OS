@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -21,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
@@ -44,8 +46,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected as semanticsSelected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -600,13 +605,21 @@ private fun CoverInputHeader(
                     .clip(CircleShape)
                     .background(if (isSuccess) Color(0xFF00E676) else Color(0xFFFFB300))
             )
+            // Friendly app label (e.g. "WhatsApp") instead of the raw package id.
+            val pm = LocalContext.current.packageManager
+            val appLabel = remember(metadata.packageName) {
+                if (metadata.packageName.isBlank()) "" else runCatching {
+                    pm.getApplicationLabel(pm.getApplicationInfo(metadata.packageName, 0)).toString()
+                }.getOrDefault(metadata.packageName)
+            }
             Text(
-                text = if (metadata.packageName.isBlank()) statusMessage else "${metadata.packageName}: $statusMessage",
+                text = if (appLabel.isBlank()) statusMessage else "$appLabel: $statusMessage",
                 color = Color(0xFFE0E0E0),
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
             )
         }
 
@@ -636,27 +649,45 @@ private fun CoverInputHeader(
             // as their system default (Samsung Keyboard, Gboard, etc.). The
             // cover overlay releases its hold; the system IME's soft keyboard
             // then attaches to the field naturally.
-            ModeChip(
-                label = "SYS",
-                accessibilityDescription = "Switch to system keyboard",
-                selected = false,
-                onClick = onUseSystemKeyboard
-            )
-
+            // Rendered as an action icon rather than a mode chip: it leaves the
+            // overlay instead of selecting a layout, so it must not look like
+            // a peer of the 123 / T9 / ABC segmented choices.
             Box(
                 modifier = Modifier
-                    .size(26.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF28282C))
-                    .clickable(role = Role.Button, onClickLabel = "Close keyboard") { onDismiss() },
+                    .size(40.dp)
+                    .clickable(role = Role.Button, onClickLabel = "Switch to system keyboard") {
+                        onUseSystemKeyboard()
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Default.Close,
-                    contentDescription = "Close keyboard",
-                    tint = Color.White,
-                    modifier = Modifier.size(16.dp)
+                    imageVector = Icons.Default.Keyboard,
+                    contentDescription = "Switch to system keyboard",
+                    tint = Color(0xFFB0B0B8),
+                    modifier = Modifier.size(18.dp)
                 )
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clickable(role = Role.Button, onClickLabel = "Close keyboard") { onDismiss() },
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF28282C)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Close keyboard",
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
         }
     }
@@ -670,24 +701,32 @@ private fun ModeChip(
     selected: Boolean,
     onClick: () -> Unit
 ) {
+    // Outer box is the 36dp touch target; the inner pill keeps the compact visual.
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(if (selected) Color(0xFF3B82F6) else Color(0xFF222226))
+            .defaultMinSize(minWidth = 36.dp, minHeight = 36.dp)
             .semantics(mergeDescendants = true) {
                 role = Role.Button
+                semanticsSelected = selected
                 contentDescription = accessibilityDescription
             }
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 7.dp, vertical = 3.dp),
+            .clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = label,
-            fontSize = 11.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-            color = if (selected) Color.White else Color(0xFFB0B0B8)
-        )
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .background(if (selected) Color(0xFF3B82F6) else Color(0xFF222226))
+                .padding(horizontal = 8.dp, vertical = 5.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                fontSize = 12.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                color = if (selected) Color.White else Color(0xFFC4C4CC)
+            )
+        }
     }
 }
 

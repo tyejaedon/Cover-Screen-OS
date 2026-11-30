@@ -74,6 +74,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -183,6 +184,14 @@ fun CoverFlorisKeyboardSurface(
     var internalBuffer by remember { mutableStateOf("") }
     // Snapshot of text erased by Clear so a follow-up tap can undo the clear if the field is still empty.
     var lastClearedText by remember { mutableStateOf<String?>(null) }
+    // Word span removed by swipe-delete-word; offered back via a transient Undo chip.
+    var undoDeletedText by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(undoDeletedText) {
+        if (undoDeletedText != null) {
+            delay(4_000L)
+            undoDeletedText = null
+        }
+    }
     // Live finger points sampled during a QWERTY swipe gesture to draw the glowing glide trail.
     var activeGlideTrail by remember { mutableStateOf<List<Offset>>(emptyList()) }
 
@@ -326,6 +335,7 @@ fun CoverFlorisKeyboardSurface(
 
     fun emitChar(char: Char, lettersHint: String = "") {
         lastClearedText = null
+        undoDeletedText = null
         if (activeMode == CoverLayoutMode.T9_PREDICTIVE && char in '1'..'9') {
             if (effectiveT9Predictive && char in '2'..'9' && onT9PredictiveDigit != null) {
                 onT9PredictiveDigit(char)
@@ -480,10 +490,33 @@ fun CoverFlorisKeyboardSurface(
                 // Optional clipboard history row slot
                 clipboardHistoryContent?.invoke()
 
+                undoDeletedText?.let { deleted ->
+                    Text(
+                        text = "Undo delete",
+                        color = themePalette.actionKeyBackground,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .align(Alignment.End)
+                            .testTag("undo_delete_word")
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(themePalette.functionalKeyBackground)
+                            .clickable(role = Role.Button, onClickLabel = "Undo delete word") {
+                                undoDeletedText = null
+                                if (!isSensitive) internalBuffer += deleted
+                                bridge.insertText(deleted)
+                            }
+                            .defaultMinSize(minHeight = 36.dp)
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                    )
+                }
+
                 // 2. Keyboard Key Rows + Interactive Glide-Typing Trail Overlay
                 // Total vertical budget reserved for all key rows plus inter-row spacing.
-                val maxRowsHeight = effectiveRowHeight * currentRows.size +
-                    layoutSpec.rowSpacingDp * (currentRows.size - 1).coerceAtLeast(0)
+                // Gaps between keys/rows are folded into each key's hit area (visual padding sits
+                // inside the pointer region), so rows carry their share of the row spacing.
+                val rowSlotHeight = effectiveRowHeight + layoutSpec.rowSpacingDp
+                val maxRowsHeight = rowSlotHeight * currentRows.size
                 // Swipe-to-type is active only on QWERTY when the host supplies a DTWGlideDecoder.
                 val glideEnabled = activeMode == CoverLayoutMode.QWERTY && glideDecoder != null
 
@@ -568,15 +601,13 @@ fun CoverFlorisKeyboardSurface(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = maxRowsHeight),
-                        verticalArrangement = Arrangement.spacedBy(layoutSpec.rowSpacingDp)
+                            .heightIn(max = maxRowsHeight)
                     ) {
                         currentRows.forEachIndexed { rowIndex, rowKeys ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(effectiveRowHeight),
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    .height(rowSlotHeight)
                             ) {
                                 val centerQwertyRow2 = activeMode == CoverLayoutMode.QWERTY && rowIndex == 1
                                 if (centerQwertyRow2) {
@@ -606,11 +637,12 @@ fun CoverFlorisKeyboardSurface(
                                                 CoverKeyAction.DeleteWord -> {
                                                     lastClearedText = null
                                                     inputManager.resetT9Composing()
+                                                    val deletedSpan = Regex("\\S+\\s*$").find(effectiveBeforeCursor)?.value
+                                                    undoDeletedText = if (isSensitive) null else deletedSpan
                                                     if (onDeleteWordOverride != null) {
                                                         onDeleteWordOverride()
                                                     } else {
-                                                        val len = Regex("\\S+\\s*$")
-                                                            .find(effectiveBeforeCursor)?.value?.length ?: 1
+                                                        val len = deletedSpan?.length ?: 1
                                                         repeat(len) { emitBackspace() }
                                                     }
                                                 }
@@ -707,7 +739,8 @@ fun CoverFlorisKeyboardSurface(
                                         },
                                         onMoveCursor = { delta ->
                                             bridge.moveCursor(delta)
-                                        }
+                                        },
+                                        hitPadVertical = layoutSpec.rowSpacingDp / 2
                                     )
                                 }
                                 if (centerQwertyRow2) {
@@ -783,7 +816,8 @@ private fun RowScope.CoverKeyView(
     onAction: (CoverKeyAction) -> Unit,
     onLongPressAction: () -> Boolean,
     onPopupOptionSelected: (String) -> Unit,
-    onMoveCursor: ((Int) -> Unit)? = null
+    onMoveCursor: ((Int) -> Unit)? = null,
+    hitPadVertical: androidx.compose.ui.unit.Dp = 0.dp
 ) {
     // True while the user's finger is touching inside (or dragging from) this key.
     var isPressed by remember { mutableStateOf(false) }
@@ -877,16 +911,6 @@ private fun RowScope.CoverKeyView(
             .fillMaxHeight()
             .defaultMinSize(minWidth = 26.dp, minHeight = 28.dp)
             .then(if (item.tag != null) Modifier.testTag(item.tag) else Modifier)
-            .scale(keyScale)
-            .clip(keyShape)
-            .background(bg)
-            .then(
-                if (isShiftLocked) {
-                    Modifier.border(1.5.dp, themePalette.shiftLockedBorder, keyShape)
-                } else {
-                    Modifier
-                }
-            )
             .semantics(mergeDescendants = true) {
                 role = Role.Button
                 contentDescription = accessibleDescription
@@ -894,7 +918,17 @@ private fun RowScope.CoverKeyView(
                     onActionState.value(item.action)
                     true
                 }
+                if (hasLongPress) {
+                    // Exposes the long-press action (alternate characters / clear) to TalkBack.
+                    onLongClick(label = "Alternate characters") {
+                        val handled = onLongPressState.value()
+                        if (!handled && item.popupOptions.isNotEmpty()) popupMenuExpanded = true
+                        true
+                    }
+                }
             }
+            // Pointer handling sits OUTSIDE the visual padding so the inter-key gaps are live
+            // hit area (the key under the finger at touch-down owns the gesture).
             .pointerInput(item.id, isBackspace, isSpace, hasLongPress) {
                 val scope = CoroutineScope(currentCoroutineContext())
                 awaitEachGesture {
@@ -907,16 +941,30 @@ private fun RowScope.CoverKeyView(
                     var released = false
                     var lastX = down.position.x
                     cursorDragPixels = 0f
+                    // Density-aware thresholds: space scrub starts at 24dp; the destructive
+                    // backspace swipe-delete-word needs a deliberate 48dp drag. Release slop
+                    // forgives taps that drift slightly past the key edge.
+                    val dragStartPx = with(density) { (if (isBackspace) 48.dp else 24.dp).toPx() }
+                    val releaseSlopPx = viewConfiguration.touchSlop
 
                     // Background timer driving repeat-backspace (350ms delay, 60ms ticks) or 400ms long-press popups.
                     val holdJob: Job? = if (isBackspace || hasLongPress) {
                         scope.launch {
                             if (isBackspace) {
                                 delay(350L)
+                                var repeats = 0
                                 while (isPressed && !dragged) {
                                     onFeedbackState.value()
                                     onActionState.value(CoverKeyAction.Backspace)
-                                    delay(60L)
+                                    repeats++
+                                    // Accelerate the longer the key is held: 70ms → 45ms → 25ms.
+                                    delay(
+                                        when {
+                                            repeats < 8 -> 70L
+                                            repeats < 20 -> 45L
+                                            else -> 25L
+                                        }
+                                    )
                                 }
                             } else {
                                 delay(400L)
@@ -939,8 +987,8 @@ private fun RowScope.CoverKeyView(
                             released = true
                             val inBoundsOnRelease = pointer != null &&
                                 !pointer.isConsumed &&
-                                pointer.position.x in 0f..size.width.toFloat() &&
-                                pointer.position.y in 0f..size.height.toFloat()
+                                pointer.position.x in -releaseSlopPx..(size.width + releaseSlopPx) &&
+                                pointer.position.y in -releaseSlopPx..(size.height + releaseSlopPx)
                             // Only emit tap if the finger lifted inside key bounds and wasn't claimed by glide/drag.
                             val wasTap = inBoundsOnRelease && pointer.previousPressed
                             isPressed = false
@@ -952,9 +1000,9 @@ private fun RowScope.CoverKeyView(
                             val inBounds = pointer.position.x in 0f..size.width.toFloat() &&
                                 pointer.position.y in 0f..size.height.toFloat()
                             if (isBackspace || isSpace) {
-                                // Horizontal drag beyond 24px triggers Backspace swipe-delete-word or Spacebar cursor scrub.
+                                // Horizontal drag past the dp threshold triggers Backspace swipe-delete-word or Spacebar cursor scrub.
                                 val totalDx = pointer.position.x - down.position.x
-                                if (abs(totalDx) >= 24f) {
+                                if (abs(totalDx) >= dragStartPx) {
                                     if (!dragged && isBackspace && totalDx < 0f) {
                                         onActionState.value(CoverKeyAction.DeleteWord)
                                     }
@@ -980,7 +1028,18 @@ private fun RowScope.CoverKeyView(
                         }
                     }
                 }
-            },
+            }
+            .padding(horizontal = 1.5.dp, vertical = hitPadVertical)
+            .scale(keyScale)
+            .clip(keyShape)
+            .background(bg)
+            .then(
+                if (isShiftLocked) {
+                    Modifier.border(1.5.dp, themePalette.shiftLockedBorder, keyShape)
+                } else {
+                    Modifier
+                }
+            ),
         contentAlignment = Alignment.Center
     ) {
         if (isShift) {
