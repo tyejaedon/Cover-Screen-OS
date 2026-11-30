@@ -724,7 +724,12 @@ class CoverAccessibilityService : AccessibilityService() {
         )
         val attached = barSurface.attach(display = coverDisplay, windowConfig = config) {
             CoverBottomGestureBar(
-                onHomeGesture = { ForegroundService.requestOverlayReclaim(reason = "gesture_bar_home") },
+                onHomeGesture = {
+                    if (!shouldThrottleGlobalAction()) {
+                        performGlobalAction(GLOBAL_ACTION_HOME)
+                    }
+                    ForegroundService.requestOverlayReclaim(reason = "gesture_bar_home")
+                },
                 onRecentsGesture = { ForegroundService.requestCoverRecents() },
                 onBackGesture = {
                     if (!shouldThrottleGlobalAction()) {
