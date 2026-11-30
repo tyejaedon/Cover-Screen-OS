@@ -286,6 +286,25 @@ class ForegroundService : Service() {
     }
     // Tracks recently opened cover apps (most-recent-first) and Cover Recents carousel visibility.
     private lateinit var recentAppsTracker: CoverRecentAppsTracker
+    // Dispatches native system Recents (GLOBAL_ACTION_RECENTS); custom Cover Recents fallback is disabled for now.
+    private val systemRecentsMenuController by lazy {
+        SystemRecentsMenuController(
+            serviceScope = serviceScope,
+            recentAppsTracker = recentAppsTracker,
+            isOverlaySuppressedForAppLaunch = { isOverlaySuppressedForAppLaunch },
+            launchSuppressedPackageName = { launchSuppressedPackageName },
+            suppressForNativeRecents = { pkg ->
+                suppressOverlayForReason(packageName = pkg, reason = OverlaySuppressionReason.APP_LAUNCH)
+            },
+            completeSuppressionAndRetarget = { reason ->
+                completeSuppressionAndRetargetOnce(reason = reason)
+            },
+            scheduleRetarget = { reason ->
+                scheduleRetarget(reason = reason)
+            },
+            allowCoverRecentsFallback = false
+        )
+    }
     // Verifies shortly after dispatching GLOBAL_ACTION_RECENTS whether native Recents actually appeared.
     private var pendingNativeRecentsVerifyJob: Job? = null
     // Cached per-session flag when the cover firmware ignores GLOBAL_ACTION_RECENTS so fallback opens instantly.
@@ -610,8 +629,8 @@ class ForegroundService : Service() {
     }
 
     /**
-     * Opens the custom in-overlay Cover Recents carousel and reclaims/retargets the cover overlay
-     * if it is currently suppressed for an active foreground app.
+     * Routes recents requests to native Android/One UI Recents while the custom in-overlay
+     * Cover Recents implementation is disabled.
      */
     private fun requestCoverRecentsInternal(): Boolean {
         if (!overlayRequested || !hasRuntimePrerequisites() || isDeviceUnfolded()) return false
@@ -619,13 +638,8 @@ class ForegroundService : Service() {
         pendingNativeRecentsVerifyJob?.cancel()
         pendingNativeRecentsVerifyJob = null
 
-        recentAppsTracker.setRecentsSheetVisible(true)
-        if (isOverlaySuppressedForAppLaunch) {
-            completeSuppressionAndRetargetOnce(reason = "cover_recents")
-        } else {
-            scheduleRetarget(reason = "cover_recents")
-        }
-        return true
+        recentAppsTracker.setRecentsSheetVisible(false)
+        return systemRecentsMenuController.requestSystemRecents()
     }
 
     /**
@@ -1446,6 +1460,18 @@ class ForegroundService : Service() {
             (SystemClock.elapsedRealtime() - launchSuppressedStartedElapsedMs).coerceAtLeast(0L)
         } else {
             0L
+        }
+        val latestSignal = latestForegroundSignal()
+        if (latestSignal != null &&
+            latestSignal.third <= APP_LAUNCH_RESUME_STALE_EVENT_MAX_MS &&
+            CoverHomeSurfaceMatcher.isRecentsSurfaceClassName(latestSignal.second)
+        ) {
+            logResumeDecision(
+                reason = "resolve",
+                decision = "hold_native_recents",
+                detail = "foreground=${latestSignal.first} class=${latestSignal.second}"
+            )
+            return null
         }
         if (coverDisplayId != null &&
             launchedPackage != null &&

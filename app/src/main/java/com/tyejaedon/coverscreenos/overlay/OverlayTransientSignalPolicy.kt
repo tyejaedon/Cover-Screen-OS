@@ -35,6 +35,9 @@ object CoverHomeSurfaceMatcher {
     // Native Recents / Overview activity or window class tokens that must never be mistaken for cover Home.
     private val RECENTS_SURFACE_CLASS_TOKENS = arrayOf(
         "Recents",
+        "Recent apps",
+        "RecentApps",
+        "RecentTasks",
         "Overview",
         "TaskSwitcher",
         "Quickstep",

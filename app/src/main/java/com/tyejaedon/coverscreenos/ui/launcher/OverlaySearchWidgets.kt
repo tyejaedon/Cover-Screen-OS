@@ -11,21 +11,28 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import com.tyejaedon.coverscreenos.ui.theme.LocalCoverPanelCornerRadius
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material3.Icon
@@ -40,14 +47,18 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tyejaedon.coverscreenos.datastore.KeyboardStrategy
+import com.tyejaedon.coverscreenos.models.AppModel
+import com.tyejaedon.coverscreenos.ui.AppGridTile
 import com.tyejaedon.coverscreenos.ui.CoverSearchUiTestTags
 import com.tyejaedon.coverscreenos.ui.keyboard.primitives.ComposingTextPreview
 import com.tyejaedon.coverscreenos.ui.theme.coverMinimumTouchTarget
@@ -84,6 +95,8 @@ internal data class OverlayVoiceInputHandle(
 @Composable
 internal fun WidgetGridPageTile(
     searchQuery: String,
+    filteredApps: List<AppModel> = emptyList(),
+    onAppSelected: (AppModel) -> Unit = {},
     onQueryChanged: (String) -> Unit,
     onSearchFieldTapped: () -> Unit,
     onVoiceInputTap: () -> Unit,
@@ -102,10 +115,17 @@ internal fun WidgetGridPageTile(
     hazeState: HazeState,
     modifier: Modifier = Modifier
 ) {
-    // Pad bottom edge for nav/gesture bars while skipping IME insets (keyboard is embedded inside the tile).
-    val insetsModifier = Modifier
-        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
-        .testTag(CoverSearchUiTestTags.SEARCH_CONTENT_CONTAINER_NO_IME_PADDING)
+    // Include IME insets when using the system keyboard so search results stay visible above it,
+    // while skipping IME insets when using the embedded Cover-Screen-OS keyboard.
+    val insetsModifier = if (keyboardStrategy == KeyboardStrategy.SYSTEM_IME) {
+        Modifier.windowInsetsPadding(
+            WindowInsets.safeDrawing.union(WindowInsets.ime).only(WindowInsetsSides.Bottom)
+        )
+    } else {
+        Modifier
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
+            .testTag(CoverSearchUiTestTags.SEARCH_CONTENT_CONTAINER_NO_IME_PADDING)
+    }
 
     Box(
         modifier = modifier
@@ -141,6 +161,8 @@ internal fun WidgetGridPageTile(
         ) {
             SearchWidgetTile(
                 searchQuery = searchQuery,
+                filteredApps = filteredApps,
+                onAppSelected = onAppSelected,
                 onQueryChanged = onQueryChanged,
                 onSearchFieldTapped = onSearchFieldTapped,
                 onVoiceInputTap = onVoiceInputTap,
@@ -154,7 +176,7 @@ internal fun WidgetGridPageTile(
                 onOpenImePicker = onOpenImePicker,
                 isCoverKeyboardVisible = isCoverKeyboardVisible,
                 onDonePressed = onDonePressed,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxSize(),
                 hazeState = hazeState
             )
         }
@@ -163,15 +185,13 @@ internal fun WidgetGridPageTile(
 
 /**
  * Frosted-glass search container (`oneUiPanel` backed by [hazeState]) housing the search input
- * row and the embedded Floris keyboard (`SearchFlorisKeyboardHost`).
- *
- * Uses `Color.Transparent` on the outer `Surface` so Haze's blur effect supplies the translucent
- * panel wash, and wraps contents in `verticalScroll` so keyboard keys stay reachable on small
- * cover screens.
+ * row, matching app results inside the search area, and the user's preferred keyboard.
  */
 @Composable
 private fun SearchWidgetTile(
     searchQuery: String,
+    filteredApps: List<AppModel>,
+    onAppSelected: (AppModel) -> Unit,
     onQueryChanged: (String) -> Unit,
     onSearchFieldTapped: () -> Unit,
     onVoiceInputTap: () -> Unit,
@@ -198,14 +218,15 @@ private fun SearchWidgetTile(
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                // Scrollable so the keyboard keys are never clipped when the tile is short.
-                .verticalScroll(rememberScrollState())
+                .fillMaxSize()
                 .coverScreenPadding(horizontal = 6.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             CoverSearchInputRow(
                 query = searchQuery,
+                keyboardStrategy = keyboardStrategy,
+                onQueryChanged = onQueryChanged,
+                onDonePressed = onDonePressed,
                 onSearchFieldTapped = onSearchFieldTapped,
                 onVoiceInputTap = onVoiceInputTap,
                 isVoiceListening = isVoiceListening,
@@ -215,7 +236,51 @@ private fun SearchWidgetTile(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            if (isCoverKeyboardVisible) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
+                when {
+                    searchQuery.isBlank() -> {
+                        Text(
+                            text = "Type or speak to search apps",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    filteredApps.isEmpty() -> {
+                        Text(
+                            text = "No apps matching \"$searchQuery\"",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    else -> {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(4),
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(SEARCH_GRID_TILE_GAP),
+                            verticalArrangement = Arrangement.spacedBy(SEARCH_GRID_TILE_GAP)
+                        ) {
+                            items(
+                                items = filteredApps,
+                                key = { it.packageName }
+                            ) { app ->
+                                AppGridTile(
+                                    app = app,
+                                    onClick = { onAppSelected(app) },
+                                    hazeState = hazeState
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (isCoverKeyboardVisible && keyboardStrategy == KeyboardStrategy.T9) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -243,12 +308,16 @@ private fun SearchWidgetTile(
 }
 
 /**
- * Search bar row displaying either the `"Search apps"` placeholder or a tail-scrolled
- * [ComposingTextPreview] alongside the voice-search microphone chip and keyboard dismiss button.
+ * Search bar row displaying either a live `BasicTextField` (for `KeyboardStrategy.SYSTEM_IME`)
+ * or a tappable `"Search apps"` / [ComposingTextPreview] field (for `KeyboardStrategy.T9`)
+ * alongside the voice-search microphone chip and close button.
  */
 @Composable
 private fun CoverSearchInputRow(
     query: String,
+    keyboardStrategy: KeyboardStrategy,
+    onQueryChanged: (String) -> Unit,
+    onDonePressed: () -> Unit,
     onSearchFieldTapped: () -> Unit,
     onVoiceInputTap: () -> Unit,
     isVoiceListening: Boolean,
@@ -268,42 +337,82 @@ private fun CoverSearchInputRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .oneUiPanel(shape = inputFieldShape)
-                    .clickable(onClick = onSearchFieldTapped)
-                    .focusRequester(focusRequester)
-                    .coverMinimumTouchTarget()
-                    .padding(horizontal = 2.dp, vertical = 1.dp)
-                    .testTag(CoverSearchUiTestTags.SEARCH_T9_FIELD)
-            ) {
-                if (query.isBlank()) {
-                    Text(
-                        text = "Search apps",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+            if (keyboardStrategy == KeyboardStrategy.SYSTEM_IME) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .oneUiPanel(shape = inputFieldShape)
+                        .coverMinimumTouchTarget()
+                        .padding(horizontal = 2.dp, vertical = 1.dp)
+                        .testTag(CoverSearchUiTestTags.SEARCH_T9_FIELD),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    if (query.isEmpty()) {
+                        Text(
+                            text = "Search apps",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .coverScreenPadding(horizontal = 12.dp, vertical = 10.dp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    BasicTextField(
+                        value = query,
+                        onValueChange = onQueryChanged,
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(
+                            color = MaterialTheme.colorScheme.onSurface
+                        ),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { onDonePressed() }),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .coverScreenPadding(horizontal = 12.dp, vertical = 10.dp),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                } else {
-                    // Scrolled to the end by default so the most recently typed
-                    // characters of a long query stay visible, with a tap-to-expand
-                    // affordance instead of silently ellipsizing the query's start.
-                    ComposingTextPreview(
-                        text = query,
-                        maxCollapsedLines = 1,
-                        textStyle = MaterialTheme.typography.bodyLarge,
-                        textColor = MaterialTheme.colorScheme.onSurface,
-                        counterColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        showCharCount = false,
-                        modifier = Modifier
-                            .fillMaxWidth()
+                            .focusRequester(focusRequester)
                             .coverScreenPadding(horizontal = 12.dp, vertical = 10.dp)
                     )
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .oneUiPanel(shape = inputFieldShape)
+                        .clickable(onClick = onSearchFieldTapped)
+                        .focusRequester(focusRequester)
+                        .coverMinimumTouchTarget()
+                        .padding(horizontal = 2.dp, vertical = 1.dp)
+                        .testTag(CoverSearchUiTestTags.SEARCH_T9_FIELD)
+                ) {
+                    if (query.isBlank()) {
+                        Text(
+                            text = "Search apps",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .coverScreenPadding(horizontal = 12.dp, vertical = 10.dp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    } else {
+                        // Scrolled to the end by default so the most recently typed
+                        // characters of a long query stay visible, with a tap-to-expand
+                        // affordance instead of silently ellipsizing the query's start.
+                        ComposingTextPreview(
+                            text = query,
+                            maxCollapsedLines = 1,
+                            textStyle = MaterialTheme.typography.bodyLarge,
+                            textColor = MaterialTheme.colorScheme.onSurface,
+                            counterColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            showCharCount = false,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .coverScreenPadding(horizontal = 12.dp, vertical = 10.dp)
+                        )
+                    }
                 }
             }
 

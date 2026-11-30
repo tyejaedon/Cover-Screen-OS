@@ -23,7 +23,8 @@ internal class SystemRecentsMenuController(
     private val launchSuppressedPackageName: () -> String?,
     private val suppressForNativeRecents: (packageName: String) -> Unit,
     private val completeSuppressionAndRetarget: (reason: String) -> Unit,
-    private val scheduleRetarget: (reason: String) -> Unit
+    private val scheduleRetarget: (reason: String) -> Unit,
+    private val allowCoverRecentsFallback: Boolean = false
 ) {
     private var pendingVerifyJob: Job? = null
 
@@ -51,19 +52,25 @@ internal class SystemRecentsMenuController(
                 if (CoverHomeSurfaceMatcher.isRecentsSurfaceClassName(latestClass)) {
                     return@launch
                 }
-                recentAppsTracker.setRecentsSheetVisible(true)
+                if (allowCoverRecentsFallback) {
+                    recentAppsTracker.setRecentsSheetVisible(true)
+                }
                 completeSuppressionAndRetarget("native_recents_no_op_fallback")
             }
             return true
         }
 
-        recentAppsTracker.setRecentsSheetVisible(true)
-        if (isOverlaySuppressedForAppLaunch()) {
-            completeSuppressionAndRetarget("fallback_cover_recents")
-        } else {
-            scheduleRetarget("fallback_cover_recents")
+        if (allowCoverRecentsFallback) {
+            recentAppsTracker.setRecentsSheetVisible(true)
+            if (isOverlaySuppressedForAppLaunch()) {
+                completeSuppressionAndRetarget("fallback_cover_recents")
+            } else {
+                scheduleRetarget("fallback_cover_recents")
+            }
+            return true
         }
-        return true
+        completeSuppressionAndRetarget("native_recents_unavailable")
+        return false
     }
 
     companion object {

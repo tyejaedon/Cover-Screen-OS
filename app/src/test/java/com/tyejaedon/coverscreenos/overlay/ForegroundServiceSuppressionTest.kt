@@ -262,10 +262,11 @@ class ForegroundServiceSuppressionTest {
     }
 
     @Test
-    fun `requestCoverRecents opens custom Cover Recents carousel directly`() {
+    fun `requestCoverRecents delegates to native recents while custom Cover Recents is disabled`() {
         mockkObject(com.tyejaedon.coverscreenos.helpers.ForegroundServiceHelper)
         try {
             every { com.tyejaedon.coverscreenos.helpers.ForegroundServiceHelper.hasCoreOverlayPermissions(any()) } returns true
+            every { CoverAccessibilityService.performGlobalRecentsOnActiveService() } returns true
 
             val tracker = getField<CoverRecentAppsTracker>("recentAppsTracker")
             val requestMethod = ForegroundService::class.java.getDeclaredMethod(
@@ -274,18 +275,21 @@ class ForegroundServiceSuppressionTest {
 
             val handled = requestMethod.invoke(service) as Boolean
             assertTrue(handled)
-            assertTrue(tracker.isRecentsSheetVisible.value)
-            assertFalse(state.isOverlaySuppressedForAppLaunch)
+            assertFalse(tracker.isRecentsSheetVisible.value)
+            assertTrue(state.isOverlaySuppressedForAppLaunch)
+            assertEquals(SystemRecentsMenuController.NATIVE_RECENTS_SENTINEL_PACKAGE, state.launchSuppressedPackageName)
+            io.mockk.verify(exactly = 1) { CoverAccessibilityService.performGlobalRecentsOnActiveService() }
         } finally {
             unmockkObject(com.tyejaedon.coverscreenos.helpers.ForegroundServiceHelper)
         }
     }
 
     @Test
-    fun `requestCoverRecents clears active app-launch suppression and shows custom carousel`() {
+    fun `requestCoverRecents does not open custom carousel when native recents is unavailable`() {
         mockkObject(com.tyejaedon.coverscreenos.helpers.ForegroundServiceHelper)
         try {
             every { com.tyejaedon.coverscreenos.helpers.ForegroundServiceHelper.hasCoreOverlayPermissions(any()) } returns true
+            every { CoverAccessibilityService.performGlobalRecentsOnActiveService() } returns false
             val tracker = getField<CoverRecentAppsTracker>("recentAppsTracker")
             val requestMethod = ForegroundService::class.java.getDeclaredMethod(
                 "requestCoverRecentsInternal"
@@ -295,36 +299,8 @@ class ForegroundServiceSuppressionTest {
             assertTrue(state.isOverlaySuppressedForAppLaunch)
 
             val handled = requestMethod.invoke(service) as Boolean
-            assertTrue(handled)
-            assertFalse(state.isOverlaySuppressedForAppLaunch)
-            assertTrue(tracker.isRecentsSheetVisible.value)
-
-            // Subsequent requests keep opening the custom carousel without dispatching native Recents.
-            tracker.setRecentsSheetVisible(false)
-            io.mockk.clearMocks(CoverAccessibilityService, answers = false, recordedCalls = true)
-            requestMethod.invoke(service)
-            assertTrue(tracker.isRecentsSheetVisible.value)
-            io.mockk.verify(exactly = 0) { CoverAccessibilityService.performGlobalRecentsOnActiveService() }
-        } finally {
-            unmockkObject(com.tyejaedon.coverscreenos.helpers.ForegroundServiceHelper)
-        }
-    }
-
-    @Test
-    fun `requestCoverRecents preserves launched foreground app package when triggered over an app`() {
-        mockkObject(com.tyejaedon.coverscreenos.helpers.ForegroundServiceHelper)
-        try {
-            every { com.tyejaedon.coverscreenos.helpers.ForegroundServiceHelper.hasCoreOverlayPermissions(any()) } returns true
-            val tracker = getField<CoverRecentAppsTracker>("recentAppsTracker")
-
-            startSuppression("com.whatsapp")
-            val requestMethod = ForegroundService::class.java.getDeclaredMethod(
-                "requestCoverRecentsInternal"
-            ).apply { isAccessible = true }
-
-            val handled = requestMethod.invoke(service) as Boolean
-            assertTrue(handled)
-            assertTrue(tracker.isRecentsSheetVisible.value)
+            assertFalse(handled)
+            assertFalse(tracker.isRecentsSheetVisible.value)
             assertFalse(state.isOverlaySuppressedForAppLaunch)
         } finally {
             unmockkObject(com.tyejaedon.coverscreenos.helpers.ForegroundServiceHelper)
