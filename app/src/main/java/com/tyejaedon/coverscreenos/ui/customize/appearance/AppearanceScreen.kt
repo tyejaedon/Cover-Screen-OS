@@ -15,7 +15,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.RoundedCorner
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
 import com.tyejaedon.coverscreenos.ui.theme.oneui.components.OneUIPillSlider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -101,6 +103,26 @@ internal fun AppearanceScreen(
                 Modifier.size(width = 160.dp, height = 68.dp)
                     .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(previewRadius.dp))
             )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text("Notification panel glassmorphism", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "Off uses solid One UI cards for clearer legibility",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = settings.notificationGlassmorphismEnabled,
+                    onCheckedChange = { enabled ->
+                        onAction(null) { store.setNotificationGlassmorphismEnabled(enabled) }
+                    }
+                )
+            }
         }
     }
 }

@@ -1,10 +1,11 @@
 package com.tyejaedon.coverscreenos.notifications
 
-import android.app.PendingIntent
 import android.app.ActivityOptions
 import android.app.KeyguardManager
-import android.content.Context
 import android.app.Notification
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
@@ -24,6 +25,7 @@ import androidx.annotation.RequiresApi
 import com.tyejaedon.coverscreenos.models.CoverMediaCustomAction
 import com.tyejaedon.coverscreenos.models.CoverMediaModel
 import com.tyejaedon.coverscreenos.models.CoverMediaTransportAction
+import com.tyejaedon.coverscreenos.models.CoverNotificationAction
 import com.tyejaedon.coverscreenos.models.CoverNotificationModel
 import com.tyejaedon.coverscreenos.receivers.LockStatusReceiver
 import com.tyejaedon.coverscreenos.notifications.CallPackageMatchers
@@ -176,6 +178,8 @@ class CoverNotificationListenerService : NotificationListenerService() {
         private val activeNotificationModels = MutableStateFlow<List<CoverNotificationModel>>(emptyList())
         // Cached (isActive, packageName) pair used to deduplicate call-state broadcasts to ForegroundService.
         private var lastCallNotificationState: Pair<Boolean, String?> = false to null
+        // Cached (isActive, packageName) pair used to deduplicate alarm-state broadcasts to ForegroundService.
+        private var lastAlarmNotificationState: Pair<Boolean, String?> = false to null
 
         /**
          * Builds [ActivityOptions] allowing [PendingIntent] launches from the visible cover
@@ -205,6 +209,18 @@ class CoverNotificationListenerService : NotificationListenerService() {
         fun replayCallNotificationStateToForegroundService() {
             val (isActive, packageName) = lastCallNotificationState
             ForegroundService.updateCallNotificationState(
+                isActive = isActive,
+                packageName = packageName
+            )
+        }
+
+        /**
+         * Re-sends the most recent firing-alarm notification state to [ForegroundService] after
+         * service restart or rebind.
+         */
+        fun replayAlarmNotificationStateToForegroundService() {
+            val (isActive, packageName) = lastAlarmNotificationState
+            ForegroundService.updateAlarmNotificationState(
                 isActive = isActive,
                 packageName = packageName
             )
@@ -310,6 +326,47 @@ class CoverNotificationListenerService : NotificationListenerService() {
         }
 
         /**
+         * Dispatches a non-media `Notification.Action` button at [actionIndex] for [notificationKey].
+         */
+        fun performNotificationAction(
+            notificationKey: String,
+            actionIndex: Int
+        ): Boolean {
+            val service = activeService ?: return false
+            return sendNotificationActionIntent(service, notificationKey, actionIndex)
+        }
+
+        private fun sendNotificationActionIntent(
+            service: CoverNotificationListenerService,
+            notificationKey: String,
+            actionIndex: Int
+        ): Boolean {
+            val targetSbn = service.findNotificationByKey(notificationKey) ?: return false
+            val pendingIntent = targetSbn.notification.actions?.getOrNull(actionIndex)?.actionIntent
+                ?: return false
+            return runCatching {
+                val targetDisplayId = runCatching { service.display.displayId }.getOrNull()
+                    ?: com.tyejaedon.coverscreenos.helpers.CoverDisplayHelper(service).getCoverDisplayId()
+                pendingIntent.send(
+                    service,
+                    0,
+                    null,
+                    null,
+                    null,
+                    null,
+                    createPendingIntentLaunchOptions(targetDisplayId)
+                )
+                true
+            }.getOrElse { error ->
+                Log.w(
+                    NOTIFICATION_LOG_TAG,
+                    "Notification action failed key=$notificationKey index=$actionIndex error=${error.message}"
+                )
+                false
+            }
+        }
+
+        /**
          * Dispatches a play/pause, track-skip, seek, custom-session, or notification action
          * command to the media session or notification bound to [notificationKey].
          */
@@ -319,21 +376,7 @@ class CoverNotificationListenerService : NotificationListenerService() {
         ): Boolean {
             val service = activeService ?: return false
             if (action is CoverMediaTransportAction.NotificationAction) {
-                val targetSbn = service.findNotificationByKey(notificationKey) ?: return false
-                val pendingIntent = targetSbn.notification.actions?.getOrNull(action.index)?.actionIntent
-                    ?: return false
-                return runCatching {
-                    val targetDisplayId = runCatching { service.display.displayId }.getOrNull()
-                        ?: com.tyejaedon.coverscreenos.helpers.CoverDisplayHelper(service).getCoverDisplayId()
-                    pendingIntent.send(service, 0, null, null, null, null, createPendingIntentLaunchOptions(targetDisplayId))
-                    true
-                }.getOrElse { error ->
-                    Log.w(
-                        NOTIFICATION_LOG_TAG,
-                        "Media notification action failed key=$notificationKey index=${action.index} error=${error.message}"
-                    )
-                    false
-                }
+                return sendNotificationActionIntent(service, notificationKey, action.index)
             }
 
             // MediaController handle bound to the media app's active MediaSession.Token.
@@ -444,6 +487,13 @@ class CoverNotificationListenerService : NotificationListenerService() {
         scheduleNotificationRefresh()
     }
 
+    /** Schedules a coalesced snapshot refresh when Android updates notification ranking or importance. */
+    @RequiresApi(Build.VERSION_CODES.CINNAMON_BUN)
+    override fun onNotificationRankingUpdate(rankingMap: RankingMap?) {
+        super.onNotificationRankingUpdate(rankingMap)
+        scheduleNotificationRefresh()
+    }
+
     /** Schedules at most one pending refresh on [callbackHandler] while the listener is connected. */
     @RequiresApi(Build.VERSION_CODES.CINNAMON_BUN)
     private fun scheduleNotificationRefresh() {
@@ -471,13 +521,23 @@ class CoverNotificationListenerService : NotificationListenerService() {
 
         syncMediaControllers(activeSbns)
 
-        // UI-ready notification and media models sorted newest-first for the cover notification panel.
+        // UI-ready notification and media models filtered by system visibility rules and ordered by
+        // Android Ranking.rank (with postTime descending as tie-breaker).
+        val rankingMap = runCatching { currentRanking }.getOrNull()
+        val reusableRanking = Ranking()
         val snapshot = runCatching {
-            activeSbns
+            val rawModels = activeSbns
                 .asSequence()
-                .mapNotNull { sbn -> sbn.toCoverNotificationModel() }
-                .sortedByDescending { model -> model.postTime }
+                .mapNotNull { sbn ->
+                    val hasRanking = rankingMap?.getRanking(sbn.key, reusableRanking) == true
+                    sbn.toCoverNotificationModel(ranking = if (hasRanking) reusableRanking else null)
+                }
                 .toList()
+            NotificationVisibilityFilter.filterRedundantGroupSummaries(rawModels)
+                .sortedWith(
+                    compareBy<CoverNotificationModel> { it.systemRank }
+                        .thenByDescending { it.postTime }
+                )
         }.getOrElse { error ->
             Log.w(NOTIFICATION_LOG_TAG, "Unable to refresh notifications: ${error.message}")
             emptyList()
@@ -497,6 +557,19 @@ class CoverNotificationListenerService : NotificationListenerService() {
             isActive = activeCallPackage != null,
             packageName = activeCallPackage
         )
+
+        // Package name of the newest active firing alarm/timer notification so ForegroundService can yield.
+        val activeAlarmPackage = activeSbns
+            .asSequence()
+            .filter { sbn -> sbn.isLikelyActiveAlarmNotification() }
+            .maxByOrNull { sbn -> sbn.postTime }
+            ?.packageName
+            ?.trim()
+            ?.takeUnless { it.isEmpty() }
+        dispatchAlarmNotificationState(
+            isActive = activeAlarmPackage != null,
+            packageName = activeAlarmPackage
+        )
     }
 
     /** Forwards call-overlay suppression changes to [ForegroundService] only when state changes. */
@@ -507,6 +580,19 @@ class CoverNotificationListenerService : NotificationListenerService() {
 
         lastCallNotificationState = normalizedState
         ForegroundService.updateCallNotificationState(
+            isActive = isActive,
+            packageName = normalizedPackage
+        )
+    }
+
+    /** Forwards alarm-overlay suppression changes to [ForegroundService] only when state changes. */
+    private fun dispatchAlarmNotificationState(isActive: Boolean, packageName: String?) {
+        val normalizedPackage = packageName?.trim()?.takeUnless { it.isEmpty() }
+        val normalizedState = isActive to normalizedPackage
+        if (lastAlarmNotificationState == normalizedState) return
+
+        lastAlarmNotificationState = normalizedState
+        ForegroundService.updateAlarmNotificationState(
             isActive = isActive,
             packageName = normalizedPackage
         )
@@ -639,12 +725,40 @@ class CoverNotificationListenerService : NotificationListenerService() {
     }
 
     /**
+     * Heuristic detecting actively firing/ringing alarm or timer notifications via [AlarmPackageMatchers].
+     */
+    private fun StatusBarNotification.isLikelyActiveAlarmNotification(): Boolean {
+        val extras = notification.extras
+        val mergedText = buildString {
+            append(extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty())
+            append(' ')
+            append(extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty())
+            append(' ')
+            append(extras?.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString().orEmpty())
+        }
+        val actionTitles = notification.actions
+            ?.mapNotNull { action -> action.title?.toString() }
+            .orEmpty()
+        return AlarmPackageMatchers.isLikelyActiveAlarmNotification(
+            packageName = packageName,
+            category = notification.category,
+            flags = notification.flags,
+            isOngoing = isOngoing,
+            hasFullScreenIntent = notification.fullScreenIntent != null,
+            mergedText = mergedText,
+            actionTitles = actionTitles
+        )
+    }
+
+    /**
      * Converts a system [StatusBarNotification] into a cover-screen [CoverNotificationModel],
-     * enriching media notifications with live [MediaController] metadata, playback actions, and
-     * artwork.
+     * applying [NotificationVisibilityFilter], enriching media notifications with live
+     * [MediaController] metadata, and attaching Android shade [Ranking] priority fields.
      */
     @RequiresApi(Build.VERSION_CODES.CINNAMON_BUN)
-    private fun StatusBarNotification.toCoverNotificationModel(): CoverNotificationModel? {
+    private fun StatusBarNotification.toCoverNotificationModel(
+        ranking: Ranking? = null
+    ): CoverNotificationModel? {
         // Notification payload Bundle holding title, body text, icons, and optional MediaSession token.
         val extras = notification.extras ?: return null
         val resolvedTitle = extras.getCharSequence(Notification.EXTRA_TITLE)
@@ -669,11 +783,61 @@ class CoverNotificationListenerService : NotificationListenerService() {
 
         // Non-null when the notification embeds an active MediaSession for playback controls.
         val mediaToken = extractMediaSessionToken()
+        val isLikelyCall = isLikelyActiveCallNotification()
         // Exclude active calls so call cards stay prioritized as call alerts rather than media players.
-        val isMediaNotification = !isLikelyActiveCallNotification() && isMediaNotification(
+        val isMediaNotification = !isLikelyCall && isMediaNotification(
             category = notification.category,
             hasMediaSessionToken = mediaToken != null
         )
+
+        // True for persistent/foreground notifications that users cannot simply swipe away.
+        val ongoingLike = isOngoing ||
+            (notification.flags and Notification.FLAG_ONGOING_EVENT) != 0 ||
+            (notification.flags and Notification.FLAG_FOREGROUND_SERVICE) != 0
+
+        val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)
+            ?.toString()
+            ?.trim()
+            .orEmpty()
+        val usesChronometer = extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false)
+        val isChronometerCountDown = extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN, false)
+        val progress = extras.getInt(Notification.EXTRA_PROGRESS, -1)
+        val progressMax = extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0).coerceAtLeast(0)
+        val isProgressIndeterminate = extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false)
+        val templateName = extras.getString(Notification.EXTRA_TEMPLATE).orEmpty()
+        val isProgressStyleTemplate = templateName.contains("ProgressStyle", ignoreCase = true)
+
+        val isLiveActivity = isMediaNotification ||
+            isLikelyCall ||
+            (ongoingLike && (
+                usesChronometer ||
+                    notification.category == "stopwatch" ||
+                    notification.category == Notification.CATEGORY_NAVIGATION ||
+                    notification.category == Notification.CATEGORY_PROGRESS ||
+                    isProgressStyleTemplate ||
+                    progressMax > 0 ||
+                    isProgressIndeterminate ||
+                    isLikelyActiveAlarmNotification()
+                ))
+
+        val importance = ranking?.importance ?: NotificationManager.IMPORTANCE_DEFAULT
+        val systemRank = ranking?.rank?.takeIf { it >= 0 } ?: Int.MAX_VALUE
+        val isAmbient = ranking?.isAmbient == true
+        val isSuspended = ranking?.isSuspended == true
+
+        if (!NotificationVisibilityFilter.shouldInclude(
+                packageName = packageName,
+                selfPackageName = this@CoverNotificationListenerService.packageName,
+                category = notification.category,
+                importance = importance,
+                isAmbient = isAmbient,
+                isSuspended = isSuspended,
+                isOngoing = ongoingLike,
+                isLiveActivity = isLiveActivity
+            )
+        ) {
+            return null
+        }
 
         val mediaArtistExtra = extras.getCharSequence(Notification.EXTRA_TEXT)
             ?.toString()
@@ -746,10 +910,19 @@ class CoverNotificationListenerService : NotificationListenerService() {
             null
         }
 
-        // True for persistent/foreground notifications that users cannot simply swipe away.
-        val ongoingLike = isOngoing ||
-            (notification.flags and Notification.FLAG_ONGOING_EVENT) != 0 ||
-            (notification.flags and Notification.FLAG_FOREGROUND_SERVICE) != 0
+        val accentColorArgb = notification.color.takeIf { it != 0 }
+        val extractedActions = notification.actions
+            ?.mapIndexedNotNull { index, action ->
+                val label = action.title?.toString()?.trim().orEmpty()
+                if (action.actionIntent != null && label.isNotEmpty()) {
+                    CoverNotificationAction(index = index, label = label)
+                } else {
+                    null
+                }
+            }
+            ?.take(3)
+            .orEmpty()
+        val isGroupSummary = (notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0
 
         return CoverNotificationModel(
             notificationKey = key,
@@ -760,7 +933,23 @@ class CoverNotificationListenerService : NotificationListenerService() {
             isOngoing = ongoingLike,
             postTime = postTime,
             isMediaNotification = isMediaNotification,
-            media = media
+            media = media,
+            category = notification.category,
+            subText = subText,
+            whenTimestampMs = notification.`when`,
+            usesChronometer = usesChronometer,
+            isChronometerCountDown = isChronometerCountDown,
+            progress = progress,
+            progressMax = progressMax,
+            isProgressIndeterminate = isProgressIndeterminate,
+            isProgressStyleTemplate = isProgressStyleTemplate,
+            accentColorArgb = accentColorArgb,
+            actions = extractedActions,
+            importance = importance,
+            systemRank = systemRank,
+            isAmbient = isAmbient,
+            groupKey = groupKey,
+            isGroupSummary = isGroupSummary
         )
     }
 

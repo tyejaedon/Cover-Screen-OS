@@ -1,5 +1,6 @@
 package com.tyejaedon.coverscreenos.models
 
+import android.app.NotificationManager
 import android.graphics.Bitmap
 
 /** Playback control actions dispatched from cover-screen media cards to an active media session. */
@@ -75,6 +76,17 @@ data class CoverMediaModel(
 )
 
 /**
+ * Interactive action button extracted from a non-media notification's `Notification.Action`.
+ *
+ * @property index Zero-based index inside `StatusBarNotification.notification.actions`.
+ * @property label Human-readable button label displayed on the Now Bar / notification card.
+ */
+data class CoverNotificationAction(
+    val index: Int,
+    val label: String
+)
+
+/**
  * UI-ready representation of an active Android notification surfaced on the cover screen.
  *
  * @property notificationKey Unique `StatusBarNotification.key` used for updates and dismissal.
@@ -86,6 +98,22 @@ data class CoverMediaModel(
  * @property postTime Epoch timestamp in milliseconds when the notification was posted.
  * @property isMediaNotification True when the notification carries a `MediaSession` style/token.
  * @property media Parsed media transport/metadata snapshot when [isMediaNotification] is true.
+ * @property category System notification category (e.g., `call`, `navigation`, `progress`).
+ * @property subText Optional `Notification.EXTRA_SUB_TEXT` summary.
+ * @property whenTimestampMs Notification `when` / chronometer base epoch timestamp in milliseconds.
+ * @property usesChronometer True when `Notification.EXTRA_SHOW_CHRONOMETER` is enabled.
+ * @property isChronometerCountDown True when `Notification.EXTRA_CHRONOMETER_COUNT_DOWN` is enabled.
+ * @property progress Current progress value (`-1` when not reported).
+ * @property progressMax Maximum progress value (`0` when not reported).
+ * @property isProgressIndeterminate True when progress is indeterminate.
+ * @property isProgressStyleTemplate True when styled with Android 16 `Notification.ProgressStyle`.
+ * @property accentColorArgb Optional notification accent color ARGB int.
+ * @property actions Interactive `Notification.Action` buttons extracted for Now Bar controls.
+ * @property importance Notification channel/ranking importance (`NotificationManager.IMPORTANCE_*`).
+ * @property systemRank Zero-based shade rank from `NotificationListenerService.Ranking.rank`.
+ * @property isAmbient True when the system marks this notification ambient/minimized.
+ * @property groupKey System notification `StatusBarNotification.groupKey`.
+ * @property isGroupSummary True when the notification carries `Notification.FLAG_GROUP_SUMMARY`.
  */
 data class CoverNotificationModel(
     // System-assigned unique key identifying this notification for updates or swipe-to-dismiss.
@@ -105,6 +133,22 @@ data class CoverNotificationModel(
     // True when the notification represents a media session rather than a regular alert.
     val isMediaNotification: Boolean,
     // Rich playback metadata and control flags when isMediaNotification is true; otherwise null.
-    val media: CoverMediaModel?
+    val media: CoverMediaModel?,
+    val category: String? = null,
+    val subText: String = "",
+    val whenTimestampMs: Long = 0L,
+    val usesChronometer: Boolean = false,
+    val isChronometerCountDown: Boolean = false,
+    val progress: Int = -1,
+    val progressMax: Int = 0,
+    val isProgressIndeterminate: Boolean = false,
+    val isProgressStyleTemplate: Boolean = false,
+    val accentColorArgb: Int? = null,
+    val actions: List<CoverNotificationAction> = emptyList(),
+    val importance: Int = NotificationManager.IMPORTANCE_DEFAULT,
+    val systemRank: Int = Int.MAX_VALUE,
+    val isAmbient: Boolean = false,
+    val groupKey: String? = null,
+    val isGroupSummary: Boolean = false
 )
 

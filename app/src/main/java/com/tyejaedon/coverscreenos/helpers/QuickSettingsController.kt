@@ -1,15 +1,23 @@
 package com.tyejaedon.coverscreenos.helpers
 
 import android.Manifest
+import android.app.NotificationManager
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
+import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.location.LocationManager
+import android.media.AudioManager
 import android.net.Uri
 import android.net.wifi.WifiManager
+import android.nfc.NfcAdapter
+import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
 import androidx.core.content.ContextCompat
@@ -29,6 +37,18 @@ object QuickSettingsController {
     // Raw Android system brightness bounds (0..255) mapped to/from a 0.0..1.0 slider fraction.
     private const val MIN_BRIGHTNESS = 0
     private const val MAX_BRIGHTNESS = 255
+    private const val DEFAULT_SCREEN_TIMEOUT_MS = 30_000
+    private const val ACTION_TETHER_SETTINGS = "android.settings.TETHER_SETTINGS"
+
+    /** Supported screen timeout steps (ms) cycled by the Screen Timeout Quick Settings tile. */
+    val SCREEN_TIMEOUT_OPTIONS_MS = listOf(15_000, 30_000, 60_000, 120_000, 300_000)
+
+    /** Ringer mode states surfaced by the Sound Mode Quick Settings tile. */
+    enum class SoundMode {
+        NORMAL,
+        VIBRATE,
+        SILENT
+    }
 
     /** Outcome of a best-effort system toggle attempt. */
     sealed class ToggleOutcome {
@@ -215,6 +235,324 @@ object QuickSettingsController {
             Log.w(LOG_TAG, "Brightness write failed: ${error.message}")
             false
         }
+    }
+
+    // ---------------------------------------------------------------------
+    // Sound Mode & Media Volume
+    // ---------------------------------------------------------------------
+
+    /** Returns the device's current ringer mode mapped to [SoundMode]. */
+    fun getSoundMode(context: Context): SoundMode {
+        val audio = audioManager(context) ?: return SoundMode.NORMAL
+        return when (runCatching { audio.ringerMode }.getOrDefault(AudioManager.RINGER_MODE_NORMAL)) {
+            AudioManager.RINGER_MODE_VIBRATE -> SoundMode.VIBRATE
+            AudioManager.RINGER_MODE_SILENT -> SoundMode.SILENT
+            else -> SoundMode.NORMAL
+        }
+    }
+
+    /**
+     * Cycles ringer mode (`NORMAL -> VIBRATE -> SILENT -> NORMAL`).
+     *
+     * When Notification Policy access is not granted (required by Android to enter `SILENT` from
+     * `NORMAL`/`VIBRATE`), cycles safely between `NORMAL` and `VIBRATE` without throwing.
+     */
+    fun cycleSoundMode(context: Context): ToggleOutcome {
+        val audio = audioManager(context) ?: return ToggleOutcome.Failed
+        val current = getSoundMode(context)
+        val allowSilent = hasNotificationPolicyAccess(context)
+        val next = when (current) {
+            SoundMode.NORMAL -> SoundMode.VIBRATE
+            SoundMode.VIBRATE -> if (allowSilent) SoundMode.SILENT else SoundMode.NORMAL
+            SoundMode.SILENT -> SoundMode.NORMAL
+        }
+        val targetRingerMode = when (next) {
+            SoundMode.NORMAL -> AudioManager.RINGER_MODE_NORMAL
+            SoundMode.VIBRATE -> AudioManager.RINGER_MODE_VIBRATE
+            SoundMode.SILENT -> AudioManager.RINGER_MODE_SILENT
+        }
+        return runCatching {
+            audio.ringerMode = targetRingerMode
+            ToggleOutcome.Changed
+        }.getOrElse { error ->
+            Log.w(LOG_TAG, "Ringer mode update failed: ${error.message}")
+            ToggleOutcome.Failed
+        }
+    }
+
+    /** Current media stream (`STREAM_MUSIC`) volume as a `0f..1f` fraction. */
+    fun getMediaVolumePercent(context: Context): Float {
+        val audio = audioManager(context) ?: return 0.5f
+        val maxVol = runCatching { audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(15)
+        if (maxVol <= 0) return 0f
+        val current = runCatching { audio.getStreamVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(0)
+        return (current.toFloat() / maxVol.toFloat()).coerceIn(0f, 1f)
+    }
+
+    /** Sets media stream (`STREAM_MUSIC`) volume from a `0f..1f` fraction. */
+    fun setMediaVolumePercent(context: Context, percent: Float): Boolean {
+        val audio = audioManager(context) ?: return false
+        val maxVol = runCatching { audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC) }.getOrDefault(0)
+        if (maxVol <= 0) return false
+        val target = (percent.coerceIn(0f, 1f) * maxVol).roundToInt().coerceIn(0, maxVol)
+        return runCatching {
+            audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+            true
+        }.getOrElse { error ->
+            Log.w(LOG_TAG, "Media volume write failed: ${error.message}")
+            false
+        }
+    }
+
+    private fun audioManager(context: Context): AudioManager? {
+        return context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }
+
+    // ---------------------------------------------------------------------
+    // Do Not Disturb
+    // ---------------------------------------------------------------------
+
+    /** Returns true when the app is granted Notification Policy access for DND toggling. */
+    fun hasNotificationPolicyAccess(context: Context): Boolean {
+        val nm = notificationManager(context) ?: return false
+        return runCatching { nm.isNotificationPolicyAccessGranted }.getOrDefault(false)
+    }
+
+    /** Returns true when Android Do Not Disturb interruption filter is active. */
+    fun isDoNotDisturbEnabled(context: Context): Boolean {
+        val nm = notificationManager(context) ?: return false
+        val filter = runCatching { nm.currentInterruptionFilter }
+            .getOrDefault(NotificationManager.INTERRUPTION_FILTER_ALL)
+        return filter != NotificationManager.INTERRUPTION_FILTER_ALL &&
+            filter != NotificationManager.INTERRUPTION_FILTER_UNKNOWN
+    }
+
+    /** Toggles Do Not Disturb directly when policy access is held, otherwise opens DND access settings. */
+    fun toggleDoNotDisturb(context: Context): ToggleOutcome {
+        if (!hasNotificationPolicyAccess(context)) {
+            return openSettingsOrFail(context, Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+        }
+        val nm = notificationManager(context)
+            ?: return openSettingsOrFail(context, Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+        val targetFilter = if (isDoNotDisturbEnabled(context)) {
+            NotificationManager.INTERRUPTION_FILTER_ALL
+        } else {
+            NotificationManager.INTERRUPTION_FILTER_PRIORITY
+        }
+        return runCatching {
+            nm.setInterruptionFilter(targetFilter)
+            ToggleOutcome.Changed
+        }.getOrElse { error ->
+            Log.w(LOG_TAG, "Do Not Disturb toggle failed: ${error.message}")
+            openSettingsOrFail(context, Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+        }
+    }
+
+    private fun notificationManager(context: Context): NotificationManager? {
+        return context.applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+    }
+
+    // ---------------------------------------------------------------------
+    // Display & System Toggles (Auto-Rotate, Adaptive Brightness, Timeout)
+    // ---------------------------------------------------------------------
+
+    /** Returns true when screen auto-rotation (`ACCELEROMETER_ROTATION == 1`) is enabled. */
+    fun isAutoRotateEnabled(context: Context): Boolean {
+        return readSystemInt(context, Settings.System.ACCELEROMETER_ROTATION, 0) == 1
+    }
+
+    /** Toggles screen auto-rotation when `WRITE_SETTINGS` is held, else opens permission settings. */
+    fun toggleAutoRotate(context: Context): ToggleOutcome {
+        val next = if (isAutoRotateEnabled(context)) 0 else 1
+        return writeSystemIntOrRequestPermission(context, Settings.System.ACCELEROMETER_ROTATION, next)
+    }
+
+    /** Returns true when Adaptive Brightness (`SCREEN_BRIGHTNESS_MODE_AUTOMATIC`) is active. */
+    fun isAdaptiveBrightnessEnabled(context: Context): Boolean {
+        return readSystemInt(
+            context,
+            Settings.System.SCREEN_BRIGHTNESS_MODE,
+            Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
+        ) == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
+    }
+
+    /** Toggles Adaptive Brightness when `WRITE_SETTINGS` is held, else opens permission settings. */
+    fun toggleAdaptiveBrightness(context: Context): ToggleOutcome {
+        val next = if (isAdaptiveBrightnessEnabled(context)) {
+            Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
+        } else {
+            Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
+        }
+        return writeSystemIntOrRequestPermission(context, Settings.System.SCREEN_BRIGHTNESS_MODE, next)
+    }
+
+    /** Returns current screen-off timeout in milliseconds (defaults to 30 seconds if unreadable). */
+    fun getScreenTimeoutMs(context: Context): Int {
+        return readSystemInt(context, Settings.System.SCREEN_OFF_TIMEOUT, DEFAULT_SCREEN_TIMEOUT_MS)
+            .coerceAtLeast(1_000)
+    }
+
+    /** Formats a millisecond timeout as a compact label (`15s`, `30s`, `1m`, `2m`, `5m`). */
+    fun formatScreenTimeoutLabel(timeoutMs: Int): String {
+        val seconds = (timeoutMs.coerceAtLeast(1_000)) / 1_000
+        return if (seconds >= 60 && seconds % 60 == 0) {
+            "${seconds / 60}m"
+        } else if (seconds >= 60) {
+            "${seconds / 60}m${seconds % 60}s"
+        } else {
+            "${seconds}s"
+        }
+    }
+
+    /** Cycles through [SCREEN_TIMEOUT_OPTIONS_MS] when `WRITE_SETTINGS` is held. */
+    fun cycleScreenTimeout(context: Context): ToggleOutcome {
+        val currentMs = getScreenTimeoutMs(context)
+        val nextMs = SCREEN_TIMEOUT_OPTIONS_MS.firstOrNull { it > currentMs }
+            ?: SCREEN_TIMEOUT_OPTIONS_MS.first()
+        return writeSystemIntOrRequestPermission(context, Settings.System.SCREEN_OFF_TIMEOUT, nextMs)
+    }
+
+    private fun readSystemInt(context: Context, key: String, defaultValue: Int): Int {
+        return runCatching {
+            Settings.System.getInt(context.contentResolver, key, defaultValue)
+        }.getOrDefault(defaultValue)
+    }
+
+    private fun writeSystemIntOrRequestPermission(context: Context, key: String, value: Int): ToggleOutcome {
+        if (!canWriteSystemSettings(context)) {
+            return openSettingsOrFail(context, createWriteSettingsPermissionIntent(context))
+        }
+        val written = runCatching {
+            Settings.System.putInt(context.contentResolver, key, value)
+        }.getOrElse { error ->
+            Log.w(LOG_TAG, "System setting write failed for $key: ${error.message}")
+            false
+        }
+        return if (written) ToggleOutcome.Changed else openSettingsOrFail(
+            context,
+            createWriteSettingsPermissionIntent(context)
+        )
+    }
+
+    // ---------------------------------------------------------------------
+    // Auto-Sync, Connectivity, Location, Power & Appearance
+    // ---------------------------------------------------------------------
+
+    /** Returns true when Android master account auto-sync is enabled. */
+    fun isAutoSyncEnabled(): Boolean {
+        return runCatching { ContentResolver.getMasterSyncAutomatically() }.getOrDefault(false)
+    }
+
+    /** Toggles master account auto-sync directly, falling back to Sync Settings if blocked. */
+    fun toggleAutoSync(context: Context): ToggleOutcome {
+        val target = !isAutoSyncEnabled()
+        return runCatching {
+            ContentResolver.setMasterSyncAutomatically(target)
+            ToggleOutcome.Changed
+        }.getOrElse { error ->
+            Log.w(LOG_TAG, "Auto-sync toggle failed: ${error.message}")
+            openSettingsOrFail(context, Intent(Settings.ACTION_SYNC_SETTINGS))
+        }
+    }
+
+    /** Returns true when Global `mobile_data` flag is enabled. */
+    fun isMobileDataEnabled(context: Context): Boolean {
+        return runCatching {
+            Settings.Global.getInt(context.contentResolver, "mobile_data", 0) == 1
+        }.getOrDefault(false)
+    }
+
+    /** Opens the system Internet/Mobile Data connectivity panel or roaming settings. */
+    fun toggleMobileData(context: Context): ToggleOutcome {
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
+        } else {
+            Intent(Settings.ACTION_DATA_ROAMING_SETTINGS)
+        }
+        return openSettingsOrFail(context, intent)
+    }
+
+    /** Returns true when Airplane Mode is enabled. */
+    fun isAirplaneModeEnabled(context: Context): Boolean {
+        return runCatching {
+            Settings.Global.getInt(context.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) == 1
+        }.getOrDefault(false)
+    }
+
+    /** Opens system Airplane Mode settings (privileged permission required to mutate directly). */
+    fun toggleAirplaneMode(context: Context): ToggleOutcome {
+        return openSettingsOrFail(context, Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS))
+    }
+
+    /** Returns true when device location services are enabled. */
+    fun isLocationEnabled(context: Context): Boolean {
+        val locationManager = context.applicationContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            ?: return false
+        return runCatching { locationManager.isLocationEnabled }.getOrDefault(false)
+    }
+
+    /** Opens system Location settings so the user can toggle GPS/Location safely. */
+    fun toggleLocation(context: Context): ToggleOutcome {
+        return openSettingsOrFail(context, Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+    }
+
+    /** Returns true when the device exposes NFC hardware. */
+    fun isNfcAvailable(context: Context): Boolean {
+        return runCatching { NfcAdapter.getDefaultAdapter(context.applicationContext) != null }
+            .getOrDefault(false)
+    }
+
+    /** Returns true when the NFC adapter is currently enabled. */
+    fun isNfcEnabled(context: Context): Boolean {
+        return runCatching { NfcAdapter.getDefaultAdapter(context.applicationContext)?.isEnabled == true }
+            .getOrDefault(false)
+    }
+
+    /** Opens system NFC settings. */
+    fun toggleNfc(context: Context): ToggleOutcome {
+        return openSettingsOrFail(context, Intent(Settings.ACTION_NFC_SETTINGS))
+    }
+
+    /** Returns true when Android Battery Saver / Power Save mode is active. */
+    fun isPowerSaverEnabled(context: Context): Boolean {
+        val powerManager = context.applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            ?: return false
+        return runCatching { powerManager.isPowerSaveMode }.getOrDefault(false)
+    }
+
+    /** Opens system Battery Saver settings. */
+    fun togglePowerSaver(context: Context): ToggleOutcome {
+        return openSettingsOrFail(context, Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS))
+    }
+
+    /** Best-effort check for active Wi-Fi hotspot (`isWifiApEnabled`), returning false if unavailable. */
+    fun isHotspotEnabled(context: Context): Boolean {
+        val wifiManager = wifiManager(context) ?: return false
+        return runCatching {
+            val method = wifiManager.javaClass.getMethod("isWifiApEnabled")
+            (method.invoke(wifiManager) as? Boolean) == true
+        }.getOrDefault(false)
+    }
+
+    /** Opens Hotspot & Tethering settings (falling back to Wireless Settings if unsupported). */
+    fun toggleHotspot(context: Context): ToggleOutcome {
+        val outcome = openSettingsOrFail(context, Intent(ACTION_TETHER_SETTINGS))
+        return if (outcome != ToggleOutcome.Failed) {
+            outcome
+        } else {
+            openSettingsOrFail(context, Intent(Settings.ACTION_WIRELESS_SETTINGS))
+        }
+    }
+
+    /** Returns true when system night/dark UI mode is currently active. */
+    fun isDarkModeEnabled(context: Context): Boolean {
+        val nightMask = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        return nightMask == Configuration.UI_MODE_NIGHT_YES
+    }
+
+    /** Opens Display Settings so the user can toggle Dark Mode on the cover display. */
+    fun toggleDarkMode(context: Context): ToggleOutcome {
+        return openSettingsOrFail(context, Intent(Settings.ACTION_DISPLAY_SETTINGS))
     }
 
     // ---------------------------------------------------------------------

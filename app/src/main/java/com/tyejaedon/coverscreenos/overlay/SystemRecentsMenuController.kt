@@ -21,6 +21,7 @@ internal class SystemRecentsMenuController(
     private val recentAppsTracker: CoverRecentAppsTracker,
     private val isOverlaySuppressedForAppLaunch: () -> Boolean,
     private val launchSuppressedPackageName: () -> String?,
+    private val isRecentsWindowVisible: () -> Boolean = { false },
     private val suppressForNativeRecents: (packageName: String) -> Unit,
     private val completeSuppressionAndRetarget: (reason: String) -> Unit,
     private val scheduleRetarget: (reason: String) -> Unit,
@@ -49,7 +50,7 @@ internal class SystemRecentsMenuController(
                     return@launch
                 }
                 val latestClass = CoverAccessibilityService.currentForegroundClassName()
-                if (CoverHomeSurfaceMatcher.isRecentsSurfaceClassName(latestClass)) {
+                if (CoverHomeSurfaceMatcher.isRecentsSurfaceClassName(latestClass) || isRecentsWindowVisible()) {
                     return@launch
                 }
                 if (allowCoverRecentsFallback) {
@@ -75,6 +76,6 @@ internal class SystemRecentsMenuController(
 
     companion object {
         internal const val NATIVE_RECENTS_SENTINEL_PACKAGE = "com.android.systemui.recents"
-        internal const val NATIVE_RECENTS_VERIFY_DELAY_MS = 450L
+        internal const val NATIVE_RECENTS_VERIFY_DELAY_MS = 700L
     }
 }

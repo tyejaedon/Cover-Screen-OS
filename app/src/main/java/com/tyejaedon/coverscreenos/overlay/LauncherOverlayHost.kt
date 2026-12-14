@@ -67,7 +67,8 @@ class LauncherOverlayHost internal constructor(
     val onRequestRecents: () -> Boolean = { false },
     val onDismissRecentApp: (String) -> Unit = {},
     val onClearAllRecentApps: () -> Unit = {},
-    val onSetRecentsSheetVisible: (Boolean) -> Unit = {}
+    val onSetRecentsSheetVisible: (Boolean) -> Unit = {},
+    val persistHideOngoingNotifications: suspend (Boolean) -> Unit = {}
 ) {
     /** Convenience alias for `launcherSettingsStore.settings`. */
     val settings: Flow<LauncherSettings> get() = launcherSettingsStore.settings

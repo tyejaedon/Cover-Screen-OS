@@ -46,19 +46,46 @@ internal class OverlaySuppressionState {
     /** Monotonic timestamp of the last active call-notification signal. */
     var callNotificationLastSignalElapsedMs: Long = 0L
 
+    /** Package currently holding alarm-alert passthrough priority, if any. */
+    var alarmPassthroughPackage: String? = null
+    /** Monotonic timestamp when alarm-alert passthrough began. */
+    var alarmPassthroughStartedElapsedMs: Long = 0L
+    /** Monotonic timestamp of the most recent foreground alarm observation. */
+    var alarmLastSignalElapsedMs: Long = 0L
+    /** Whether [com.tyejaedon.coverscreenos.notifications.CoverNotificationListenerService] reports an active firing alarm notification. */
+    var alarmNotificationActive: Boolean = false
+    /** Package owning the active alarm notification, if reported. */
+    var alarmNotificationPackage: String? = null
+    /** Monotonic timestamp of the last active alarm-notification signal. */
+    var alarmNotificationLastSignalElapsedMs: Long = 0L
+
+    /** Monotonic timestamp when volume-control passthrough began. */
+    var volumeControlStartedElapsedMs: Long = 0L
+    /** Monotonic timestamp of the most recent volume key or SystemUI volume window observation. */
+    var volumeControlLastSignalElapsedMs: Long = 0L
+    /** Whether a live SystemUI volume window was observed on the cover display during this session. */
+    var volumeControlWindowObserved: Boolean = false
+    /** Monotonic timestamp when an observed live volume window was last seen still open. */
+    var volumeControlLastWindowSeenElapsedMs: Long = 0L
+
+    private fun isInterruptibleAppLaunchInterruption(reason: OverlaySuppressionReason): Boolean =
+        reason == OverlaySuppressionReason.INCOMING_CALL ||
+            reason == OverlaySuppressionReason.ALARM_CLOCK ||
+            reason == OverlaySuppressionReason.VOLUME_CONTROL
+
     /**
      * Begins a new suppression session for [packageName] and [reason] at [nowElapsedMs],
-     * incrementing [suppressionSessionId], preserving any interrupted app-launch package if an
-     * incoming call supersedes it, and resetting resume-stability counters.
+     * incrementing [suppressionSessionId], preserving any interrupted app-launch package if a
+     * transient alert/system control supersedes it, and resetting resume-stability counters.
      */
     fun markSuppressionStarted(packageName: String, reason: OverlaySuppressionReason, nowElapsedMs: Long) {
         priorAppLaunchPackageName = if (
             isOverlaySuppressedForAppLaunch &&
             suppressionReason == OverlaySuppressionReason.APP_LAUNCH &&
-            reason == OverlaySuppressionReason.INCOMING_CALL
+            isInterruptibleAppLaunchInterruption(reason)
         ) {
             launchSuppressedPackageName
-        } else if (reason == OverlaySuppressionReason.INCOMING_CALL) {
+        } else if (isInterruptibleAppLaunchInterruption(reason)) {
             priorAppLaunchPackageName
         } else {
             null

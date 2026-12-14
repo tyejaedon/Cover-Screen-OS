@@ -73,6 +73,29 @@ fun Modifier.oneUiPanel(
 }
 
 /**
+ * Solid One UI card surface used when glassmorphism (Haze blur) is disabled.
+ *
+ * Draws an elevated high-contrast One UI container (`#17171A` in dark mode, `#FFFFFF` in light
+ * mode at 95% opacity so it reads cleanly over wallpapers) framed by a crisp 1dp hairline border.
+ */
+@Composable
+fun Modifier.oneUiSolidPanel(
+    shape: Shape = RoundedCornerShape(LocalCoverPanelCornerRadius.current),
+    signal: Color? = null,
+    surfaceAlpha: Float = 0.95f
+): Modifier {
+    val colors = OneUITheme.colors
+    val borderColor = signal?.copy(alpha = 0.9f)
+        ?: LocalCoverOverlayPanelBorder.current
+        ?: colors.hairlineBorder
+
+    return this
+        .clip(shape)
+        .background(colors.cardSurface.copy(alpha = surfaceAlpha))
+        .border(1.dp, borderColor, shape)
+}
+
+/**
  * Tier-2 elevated, actionable surface: expanded media player, dialogs, bottom-sheet choosers.
  * Heavier fill/border alpha than [oneUiPanel] so it visually "lifts" above the rest of the page.
  */

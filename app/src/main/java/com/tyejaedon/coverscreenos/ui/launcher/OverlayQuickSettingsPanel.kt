@@ -5,6 +5,7 @@ import android.hardware.camera2.CameraManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -22,17 +23,38 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AirplanemodeActive
+import androidx.compose.material.icons.filled.BatterySaver
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothDisabled
+import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.BrightnessHigh
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.DoNotDisturbOff
+import androidx.compose.material.icons.filled.DoNotDisturbOn
 import androidx.compose.material.icons.filled.FlashlightOff
 import androidx.compose.material.icons.filled.FlashlightOn
+import androidx.compose.material.icons.filled.LocationOff
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Nfc
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.ScreenLockRotation
+import androidx.compose.material.icons.filled.ScreenRotation
+import androidx.compose.material.icons.filled.SignalCellularAlt
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.SyncDisabled
+import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.Vibration
+import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.WifiOff
+import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -43,6 +65,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -88,17 +111,26 @@ internal fun QuickSettingsPanelTile(
     val lifecycleOwner = LocalLifecycleOwner.current
 
     // Snapshot initial hardware/system states synchronously so the first frame reflects current values.
-    // Live Wi-Fi radio toggle state mirrored on the Wi-Fi tile.
     var wifiEnabled by remember { mutableStateOf(QuickSettingsController.isWifiEnabled(context)) }
-    // Live Bluetooth adapter toggle state mirrored on the Bluetooth tile.
     var bluetoothEnabled by remember { mutableStateOf(QuickSettingsController.isBluetoothEnabled(context)) }
-    // Current camera torch state updated by TorchCallback and tile clicks.
     var flashlightEnabled by remember { mutableStateOf(false) }
-    // Whether the app currently holds WRITE_SETTINGS permission to drag the brightness slider directly.
+    var soundMode by remember { mutableStateOf(QuickSettingsController.getSoundMode(context)) }
+    var dndEnabled by remember { mutableStateOf(QuickSettingsController.isDoNotDisturbEnabled(context)) }
+    var autoRotateEnabled by remember { mutableStateOf(QuickSettingsController.isAutoRotateEnabled(context)) }
+    var mobileDataEnabled by remember { mutableStateOf(QuickSettingsController.isMobileDataEnabled(context)) }
+    var airplaneModeEnabled by remember { mutableStateOf(QuickSettingsController.isAirplaneModeEnabled(context)) }
+    var locationEnabled by remember { mutableStateOf(QuickSettingsController.isLocationEnabled(context)) }
+    var powerSaverEnabled by remember { mutableStateOf(QuickSettingsController.isPowerSaverEnabled(context)) }
+    var hotspotEnabled by remember { mutableStateOf(QuickSettingsController.isHotspotEnabled(context)) }
+    var adaptiveBrightnessEnabled by remember { mutableStateOf(QuickSettingsController.isAdaptiveBrightnessEnabled(context)) }
+    var darkModeEnabled by remember { mutableStateOf(QuickSettingsController.isDarkModeEnabled(context)) }
+    var screenTimeoutMs by remember { mutableIntStateOf(QuickSettingsController.getScreenTimeoutMs(context)) }
+    var autoSyncEnabled by remember { mutableStateOf(QuickSettingsController.isAutoSyncEnabled()) }
+    val nfcAvailable = remember { QuickSettingsController.isNfcAvailable(context) }
+    var nfcEnabled by remember { mutableStateOf(QuickSettingsController.isNfcEnabled(context)) }
     var canWriteSettings by remember { mutableStateOf(QuickSettingsController.canWriteSystemSettings(context)) }
-    // Current screen brightness normalized to 0f..1f for the Material 3 Slider.
     var brightnessPercent by remember { mutableFloatStateOf(QuickSettingsController.getBrightnessPercent(context)) }
-    // Camera ID owning the rear flash LED (null if hardware lacks a torch).
+    var mediaVolumePercent by remember { mutableFloatStateOf(QuickSettingsController.getMediaVolumePercent(context)) }
     val torchCameraId = remember { QuickSettingsController.resolveTorchCameraId(context) }
 
     // The overlay stays alive (just hidden) while a system Settings fallback screen is on
@@ -106,8 +138,22 @@ internal fun QuickSettingsPanelTile(
     fun refreshSystemState() {
         wifiEnabled = QuickSettingsController.isWifiEnabled(context)
         bluetoothEnabled = QuickSettingsController.isBluetoothEnabled(context)
+        soundMode = QuickSettingsController.getSoundMode(context)
+        dndEnabled = QuickSettingsController.isDoNotDisturbEnabled(context)
+        autoRotateEnabled = QuickSettingsController.isAutoRotateEnabled(context)
+        mobileDataEnabled = QuickSettingsController.isMobileDataEnabled(context)
+        airplaneModeEnabled = QuickSettingsController.isAirplaneModeEnabled(context)
+        locationEnabled = QuickSettingsController.isLocationEnabled(context)
+        powerSaverEnabled = QuickSettingsController.isPowerSaverEnabled(context)
+        hotspotEnabled = QuickSettingsController.isHotspotEnabled(context)
+        adaptiveBrightnessEnabled = QuickSettingsController.isAdaptiveBrightnessEnabled(context)
+        darkModeEnabled = QuickSettingsController.isDarkModeEnabled(context)
+        screenTimeoutMs = QuickSettingsController.getScreenTimeoutMs(context)
+        autoSyncEnabled = QuickSettingsController.isAutoSyncEnabled()
+        nfcEnabled = QuickSettingsController.isNfcEnabled(context)
         canWriteSettings = QuickSettingsController.canWriteSystemSettings(context)
         brightnessPercent = QuickSettingsController.getBrightnessPercent(context)
+        mediaVolumePercent = QuickSettingsController.getMediaVolumePercent(context)
     }
 
     // Observe Compose lifecycle ON_RESUME to resync toggles after user returns from Android Settings.
@@ -160,12 +206,11 @@ internal fun QuickSettingsPanelTile(
                 .padding(12.dp)
                 // Apply One UI frosted-glass backdrop blur sourced from the parent HazeState.
                 .oneUiPanel(shape = cardShape, hazeState = hazeState, blurRadius = 26.dp)
-                // Swallow taps on the sheet itself so they don't fall through to the scrim.
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {}
-                )
+                // Swallow taps on the sheet itself so they don't fall through to the scrim
+                // without merging all child accessibility/scroll semantics into one clickable node.
+                .pointerInput(Unit) {
+                    detectTapGestures { }
+                }
                 // Allow a quick swipe-up gesture on the panel to close the sheet.
                 .pointerInput(swipeUpThresholdPx) {
                     var cumulativeDrag = 0f
@@ -212,72 +257,229 @@ internal fun QuickSettingsPanelTile(
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                QuickSettingsToggleTile(
+            val tiles = listOf(
+                QuickSettingsTileSpec(
                     label = "WiFi",
                     icon = if (wifiEnabled) Icons.Filled.Wifi else Icons.Filled.WifiOff,
                     isEnabled = wifiEnabled,
                     isAvailable = true,
-                    modifier = Modifier.weight(1f),
                     onClick = {
                         QuickSettingsController.toggleWifi(context)
                         wifiEnabled = QuickSettingsController.isWifiEnabled(context)
                     }
-                )
-                QuickSettingsToggleTile(
+                ),
+                QuickSettingsTileSpec(
                     label = "Bluetooth",
                     icon = if (bluetoothEnabled) Icons.Filled.Bluetooth else Icons.Filled.BluetoothDisabled,
                     isEnabled = bluetoothEnabled,
                     isAvailable = true,
-                    modifier = Modifier.weight(1f),
                     onClick = {
                         QuickSettingsController.toggleBluetooth(context)
                         bluetoothEnabled = QuickSettingsController.isBluetoothEnabled(context)
                     }
-                )
-                QuickSettingsToggleTile(
+                ),
+                QuickSettingsTileSpec(
                     label = "Flashlight",
                     icon = if (flashlightEnabled) Icons.Filled.FlashlightOn else Icons.Filled.FlashlightOff,
                     isEnabled = flashlightEnabled,
                     isAvailable = torchCameraId != null,
-                    modifier = Modifier.weight(1f),
                     onClick = {
-                        val cameraId = torchCameraId ?: return@QuickSettingsToggleTile
+                        val cameraId = torchCameraId ?: return@QuickSettingsTileSpec
                         val targetEnabled = !flashlightEnabled
                         if (QuickSettingsController.setTorchEnabled(context, cameraId, targetEnabled)) {
                             flashlightEnabled = targetEnabled
                         }
                     }
+                ),
+                QuickSettingsTileSpec(
+                    label = when (soundMode) {
+                        QuickSettingsController.SoundMode.NORMAL -> "Sound"
+                        QuickSettingsController.SoundMode.VIBRATE -> "Vibrate"
+                        QuickSettingsController.SoundMode.SILENT -> "Mute"
+                    },
+                    icon = when (soundMode) {
+                        QuickSettingsController.SoundMode.NORMAL -> Icons.Filled.VolumeUp
+                        QuickSettingsController.SoundMode.VIBRATE -> Icons.Filled.Vibration
+                        QuickSettingsController.SoundMode.SILENT -> Icons.Filled.VolumeOff
+                    },
+                    isEnabled = soundMode != QuickSettingsController.SoundMode.SILENT,
+                    isAvailable = true,
+                    onClick = {
+                        QuickSettingsController.cycleSoundMode(context)
+                        soundMode = QuickSettingsController.getSoundMode(context)
+                    }
+                ),
+                QuickSettingsTileSpec(
+                    label = "DND",
+                    icon = if (dndEnabled) Icons.Filled.DoNotDisturbOn else Icons.Filled.DoNotDisturbOff,
+                    isEnabled = dndEnabled,
+                    isAvailable = true,
+                    onClick = {
+                        QuickSettingsController.toggleDoNotDisturb(context)
+                        dndEnabled = QuickSettingsController.isDoNotDisturbEnabled(context)
+                    }
+                ),
+                QuickSettingsTileSpec(
+                    label = "Rotate",
+                    icon = if (autoRotateEnabled) Icons.Filled.ScreenRotation else Icons.Filled.ScreenLockRotation,
+                    isEnabled = autoRotateEnabled,
+                    isAvailable = true,
+                    onClick = {
+                        QuickSettingsController.toggleAutoRotate(context)
+                        autoRotateEnabled = QuickSettingsController.isAutoRotateEnabled(context)
+                    }
+                ),
+                QuickSettingsTileSpec(
+                    label = "Data",
+                    icon = Icons.Filled.SignalCellularAlt,
+                    isEnabled = mobileDataEnabled,
+                    isAvailable = true,
+                    onClick = {
+                        QuickSettingsController.toggleMobileData(context)
+                        mobileDataEnabled = QuickSettingsController.isMobileDataEnabled(context)
+                    }
+                ),
+                QuickSettingsTileSpec(
+                    label = "Airplane",
+                    icon = Icons.Filled.AirplanemodeActive,
+                    isEnabled = airplaneModeEnabled,
+                    isAvailable = true,
+                    onClick = {
+                        QuickSettingsController.toggleAirplaneMode(context)
+                        airplaneModeEnabled = QuickSettingsController.isAirplaneModeEnabled(context)
+                    }
+                ),
+                QuickSettingsTileSpec(
+                    label = "Location",
+                    icon = if (locationEnabled) Icons.Filled.LocationOn else Icons.Filled.LocationOff,
+                    isEnabled = locationEnabled,
+                    isAvailable = true,
+                    onClick = {
+                        QuickSettingsController.toggleLocation(context)
+                        locationEnabled = QuickSettingsController.isLocationEnabled(context)
+                    }
+                ),
+                QuickSettingsTileSpec(
+                    label = "Power Save",
+                    icon = Icons.Filled.BatterySaver,
+                    isEnabled = powerSaverEnabled,
+                    isAvailable = true,
+                    onClick = {
+                        QuickSettingsController.togglePowerSaver(context)
+                        powerSaverEnabled = QuickSettingsController.isPowerSaverEnabled(context)
+                    }
+                ),
+                QuickSettingsTileSpec(
+                    label = "Hotspot",
+                    icon = Icons.Filled.WifiTethering,
+                    isEnabled = hotspotEnabled,
+                    isAvailable = true,
+                    onClick = {
+                        QuickSettingsController.toggleHotspot(context)
+                        hotspotEnabled = QuickSettingsController.isHotspotEnabled(context)
+                    }
+                ),
+                QuickSettingsTileSpec(
+                    label = "Adaptive",
+                    icon = Icons.Filled.BrightnessAuto,
+                    isEnabled = adaptiveBrightnessEnabled,
+                    isAvailable = true,
+                    onClick = {
+                        QuickSettingsController.toggleAdaptiveBrightness(context)
+                        adaptiveBrightnessEnabled = QuickSettingsController.isAdaptiveBrightnessEnabled(context)
+                    }
+                ),
+                QuickSettingsTileSpec(
+                    label = "Dark Mode",
+                    icon = Icons.Filled.DarkMode,
+                    isEnabled = darkModeEnabled,
+                    isAvailable = true,
+                    onClick = {
+                        QuickSettingsController.toggleDarkMode(context)
+                        darkModeEnabled = QuickSettingsController.isDarkModeEnabled(context)
+                    }
+                ),
+                QuickSettingsTileSpec(
+                    label = "Timeout ${QuickSettingsController.formatScreenTimeoutLabel(screenTimeoutMs)}",
+                    icon = Icons.Filled.Timer,
+                    isEnabled = true,
+                    isAvailable = true,
+                    onClick = {
+                        QuickSettingsController.cycleScreenTimeout(context)
+                        screenTimeoutMs = QuickSettingsController.getScreenTimeoutMs(context)
+                    }
+                ),
+                QuickSettingsTileSpec(
+                    label = "Sync",
+                    icon = if (autoSyncEnabled) Icons.Filled.Sync else Icons.Filled.SyncDisabled,
+                    isEnabled = autoSyncEnabled,
+                    isAvailable = true,
+                    onClick = {
+                        QuickSettingsController.toggleAutoSync(context)
+                        autoSyncEnabled = QuickSettingsController.isAutoSyncEnabled()
+                    }
+                ),
+                QuickSettingsTileSpec(
+                    label = "NFC",
+                    icon = Icons.Filled.Nfc,
+                    isEnabled = nfcEnabled,
+                    isAvailable = nfcAvailable,
+                    onClick = {
+                        QuickSettingsController.toggleNfc(context)
+                        nfcEnabled = QuickSettingsController.isNfcEnabled(context)
+                    }
                 )
-                if (onOpenCustomize != null) {
-                    QuickSettingsToggleTile(
-                        label = "Customize",
-                        icon = Icons.Filled.Palette,
-                        isEnabled = true,
-                        isAvailable = true,
-                        modifier = Modifier.weight(1f),
-                        onClick = onOpenCustomize
-                    )
-                }
-            }
-
-            QuickSettingsBrightnessControl(
-                brightnessPercent = brightnessPercent,
-                canWriteSettings = canWriteSettings,
-                onBrightnessChanged = { updatedPercent ->
-                    brightnessPercent = updatedPercent
-                    QuickSettingsController.setBrightnessPercent(context, updatedPercent)
-                },
-                onRequestWritePermission = {
-                    QuickSettingsController.launchSettingsIntent(
-                        context,
-                        QuickSettingsController.createWriteSettingsPermissionIntent(context)
-                    )
-                }
             )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                tiles.chunked(4).forEach { rowTiles ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        rowTiles.forEach { tile ->
+                            QuickSettingsToggleTile(
+                                label = tile.label,
+                                icon = tile.icon,
+                                isEnabled = tile.isEnabled,
+                                isAvailable = tile.isAvailable,
+                                modifier = Modifier.weight(1f),
+                                onClick = tile.onClick
+                            )
+                        }
+                    }
+                }
+
+                QuickSettingsBrightnessControl(
+                    brightnessPercent = brightnessPercent,
+                    canWriteSettings = canWriteSettings,
+                    onBrightnessChanged = { updatedPercent ->
+                        brightnessPercent = updatedPercent
+                        adaptiveBrightnessEnabled = false
+                        QuickSettingsController.setBrightnessPercent(context, updatedPercent)
+                    },
+                    onRequestWritePermission = {
+                        QuickSettingsController.launchSettingsIntent(
+                            context,
+                            QuickSettingsController.createWriteSettingsPermissionIntent(context)
+                        )
+                    }
+                )
+
+                QuickSettingsVolumeControl(
+                    volumePercent = mediaVolumePercent,
+                    onVolumeChanged = { updatedPercent ->
+                        mediaVolumePercent = updatedPercent
+                        QuickSettingsController.setMediaVolumePercent(context, updatedPercent)
+                    }
+                )
+            }
         }
     }
 }
@@ -387,22 +589,74 @@ private fun QuickSettingsBrightnessControl(
                     inactiveTrackColor = Color.White.copy(alpha = 0.2f)
                 )
             )
-        } else {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .oneUiChip()
-                    .clickable(onClick = onRequestWritePermission)
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Tap to allow brightness control",
-                    style = CoverOneUIType.chipLabel,
-                    color = Color.White.copy(alpha = 0.85f)
-                )
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .oneUiChip()
+                        .clickable(onClick = onRequestWritePermission)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Tap to allow brightness control",
+                        style = CoverOneUIType.chipLabel,
+                        color = Color.White.copy(alpha = 0.85f)
+                    )
+                }
             }
         }
+    }
+
+private data class QuickSettingsTileSpec(
+    val label: String,
+    val icon: ImageVector,
+    val isEnabled: Boolean,
+    val isAvailable: Boolean,
+    val onClick: () -> Unit
+)
+
+/**
+ * Media volume slider row inside [QuickSettingsPanelTile].
+ */
+@Composable
+private fun QuickSettingsVolumeControl(
+    volumePercent: Float,
+    onVolumeChanged: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.VolumeUp,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.85f),
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = "Media Volume",
+                style = MaterialTheme.typography.labelMedium,
+                color = Color.White.copy(alpha = 0.85f)
+            )
+        }
+        Slider(
+            value = volumePercent,
+            onValueChange = onVolumeChanged,
+            modifier = Modifier
+                .fillMaxWidth()
+                .coverMinimumTouchTarget(),
+            colors = SliderDefaults.colors(
+                thumbColor = Color.White,
+                activeTrackColor = Color.White,
+                inactiveTrackColor = Color.White.copy(alpha = 0.2f)
+            )
+        )
     }
 }

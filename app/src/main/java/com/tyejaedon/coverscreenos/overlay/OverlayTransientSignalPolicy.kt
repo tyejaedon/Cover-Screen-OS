@@ -23,6 +23,8 @@ object CoverHomeSurfaceMatcher {
         "StatusBar",
         "VolumeDialog",
         "VolumePanel",
+        "SecVolumeDialog",
+        "MediaVolume",
         "HeadsUp",
         "Toast",
         "GlobalActions",
@@ -32,12 +34,22 @@ object CoverHomeSurfaceMatcher {
         "NavigationBar",
         "SystemBars"
     )
+    private val VOLUME_SYSTEM_UI_CLASS_TOKENS = arrayOf(
+        "VolumeDialog",
+        "VolumePanel",
+        "SecVolumeDialog",
+        "MediaVolume"
+    )
     // Native Recents / Overview activity or window class tokens that must never be mistaken for cover Home.
     private val RECENTS_SURFACE_CLASS_TOKENS = arrayOf(
         "Recents",
         "Recent apps",
         "RecentApps",
         "RecentTasks",
+        "RecentsContainer",
+        "SubRecents",
+        "SwitchApps",
+        "TaskView",
         "Overview",
         "TaskSwitcher",
         "Quickstep",
@@ -81,6 +93,14 @@ object CoverHomeSurfaceMatcher {
         if (className.isNullOrBlank()) return false
         if (isRecentsSurfaceClassName(className)) return true
         return TRANSIENT_SYSTEM_UI_CLASS_TOKENS.any { token ->
+            className.contains(token, ignoreCase = true)
+        }
+    }
+
+    /** Returns `true` if [className] or window title identifies a SystemUI volume control panel/dialog. */
+    fun isVolumeControlWindowClass(className: String?): Boolean {
+        if (className.isNullOrBlank()) return false
+        return VOLUME_SYSTEM_UI_CLASS_TOKENS.any { token ->
             className.contains(token, ignoreCase = true)
         }
     }

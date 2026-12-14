@@ -183,10 +183,12 @@ private object LauncherPreferencesKeys {
 	val wallpaperRotation = androidx.datastore.preferences.core.intPreferencesKey("wallpaper_rotation")
 	// Dock visibility toggle and option to turn the 4th dock slot into an All Apps drawer button.
 	val dockVisible = booleanPreferencesKey("dock_visible")
-	// UI theme mode (SYSTEM/LIGHT/DARK), accent palette, and rounded corner radius (dp).
+	// UI theme mode (SYSTEM/LIGHT/DARK), accent palette, rounded corner radius (dp), and panel glassmorphism.
 	val themePreference = stringPreferencesKey("theme_preference")
 	val accentColor = stringPreferencesKey("accent_color")
 	val panelCornerRadiusDp = floatPreferencesKey("panel_corner_radius_dp")
+	val notificationGlassmorphismEnabled = booleanPreferencesKey("notification_glassmorphism_enabled")
+	val hideOngoingNotifications = booleanPreferencesKey("hide_ongoing_notifications")
 	val dockSlotFourAllApps = booleanPreferencesKey("dock_slot_four_all_apps")
 	// Global input method strategy (built-in T9 vs system IME) and per-app JSON mode overrides.
 	val keyboardStrategy = stringPreferencesKey("keyboard_strategy")
@@ -233,10 +235,12 @@ data class LauncherSettings(
 	val wallpaperRotation: Int = DEFAULT_WALLPAPER_ROTATION,
 	// Whether the bottom quick-launch dock is shown on the cover homescreen.
 	val isDockVisible: Boolean = true,
-	// Theme mode, accent palette, and card corner radius applied to both phone and cover UIs.
+	// Theme mode, accent palette, card corner radius, and notification panel display preferences.
 	val themePreference: ThemePreference = ThemePreference.SYSTEM,
 	val accentColor: AccentColor = AccentColor.DEFAULT,
 	val panelCornerRadiusDp: Float = DEFAULT_PANEL_CORNER_RADIUS_DP,
+	val notificationGlassmorphismEnabled: Boolean = false,
+	val hideOngoingNotifications: Boolean = true,
 	// When true, slot 4 acts as an All Apps button instead of a pinned app shortcut.
 	val dockSlotFourAllApps: Boolean = false,
 	// Chosen text-entry backend (built-in T9 vs Android system IME).
@@ -434,6 +438,8 @@ class LauncherSettingsStore(
 						?.takeIf { it.isFinite() }
 						?.coerceIn(MIN_PANEL_CORNER_RADIUS_DP, MAX_PANEL_CORNER_RADIUS_DP)
 						?: DEFAULT_PANEL_CORNER_RADIUS_DP,
+					notificationGlassmorphismEnabled = preferences[LauncherPreferencesKeys.notificationGlassmorphismEnabled] ?: false,
+					hideOngoingNotifications = preferences[LauncherPreferencesKeys.hideOngoingNotifications] ?: true,
 					dockSlotFourAllApps = preferences[LauncherPreferencesKeys.dockSlotFourAllApps] ?: false,
 					keyboardStrategy = KeyboardStrategy.fromStorageValue(
 						preferences[LauncherPreferencesKeys.keyboardStrategy]
@@ -710,6 +716,24 @@ class LauncherSettingsStore(
 		withContext(ioDispatcher) {
 			appContext.coverLauncherSettingsDataStore.edit {
 				it[LauncherPreferencesKeys.panelCornerRadiusDp] = normalizePanelCornerRadius(radiusDp)
+			}
+		}
+	}
+
+	/** Enables or disables frosted Haze glassmorphism on the cover notification panel (solid One UI cards when false). */
+	suspend fun setNotificationGlassmorphismEnabled(enabled: Boolean) {
+		withContext(ioDispatcher) {
+			appContext.coverLauncherSettingsDataStore.edit {
+				it[LauncherPreferencesKeys.notificationGlassmorphismEnabled] = enabled
+			}
+		}
+	}
+
+	/** Persists whether ongoing/non-clearable notifications start collapsed in the cover notification panel. */
+	suspend fun setHideOngoingNotifications(hide: Boolean) {
+		withContext(ioDispatcher) {
+			appContext.coverLauncherSettingsDataStore.edit {
+				it[LauncherPreferencesKeys.hideOngoingNotifications] = hide
 			}
 		}
 	}
@@ -1377,13 +1401,14 @@ class LauncherSettingsStore(
 		}
 	}
 
-	/** Resets theme mode, accent color, and panel corner radius back to defaults. */
+	/** Resets theme mode, accent color, panel corner radius, and glassmorphism back to defaults. */
 	suspend fun resetAppearanceCustomization() {
 		withContext(ioDispatcher) {
 			appContext.coverLauncherSettingsDataStore.edit { preferences ->
 				preferences.remove(LauncherPreferencesKeys.themePreference)
 				preferences.remove(LauncherPreferencesKeys.accentColor)
 				preferences.remove(LauncherPreferencesKeys.panelCornerRadiusDp)
+				preferences.remove(LauncherPreferencesKeys.notificationGlassmorphismEnabled)
 			}
 		}
 	}

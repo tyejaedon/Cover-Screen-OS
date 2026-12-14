@@ -193,7 +193,10 @@ fun CoverAppGridOverlay(
     onRequestRecents: () -> Unit = {},
     onDismissRecentApp: (String) -> Unit = {},
     onClearAllRecentApps: () -> Unit = {},
-    onDismissRecents: () -> Unit = {}
+    onDismissRecents: () -> Unit = {},
+    hideOngoingNotifications: Boolean = true,
+    notificationGlassmorphismEnabled: Boolean = false,
+    onHideOngoingNotificationsChanged: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
@@ -408,6 +411,9 @@ fun CoverAppGridOverlay(
                         onDismissRecentApp = onDismissRecentApp,
                         onClearAllRecentApps = onClearAllRecentApps,
                         onDismissRecents = onDismissRecents,
+                        hideOngoingNotifications = hideOngoingNotifications,
+                        notificationGlassmorphismEnabled = notificationGlassmorphismEnabled,
+                        onHideOngoingNotificationsChanged = onHideOngoingNotificationsChanged,
                         pagerState = pagerState,
                         hazeState = hazeState,
                         modifier = Modifier
@@ -466,6 +472,9 @@ private fun InteractiveSection(
     onDismissRecentApp: (String) -> Unit,
     onClearAllRecentApps: () -> Unit,
     onDismissRecents: () -> Unit,
+    hideOngoingNotifications: Boolean,
+    notificationGlassmorphismEnabled: Boolean,
+    onHideOngoingNotificationsChanged: (Boolean) -> Unit,
     pagerState: PagerState,
     hazeState: HazeState,
     modifier: Modifier = Modifier
@@ -498,6 +507,23 @@ private fun InteractiveSection(
     // Modal sheet visibility toggles for the slide-up app search sheet and slide-down quick settings drawer.
     var isWidgetTileVisible by remember { mutableStateOf(false) }
     var isQuickSettingsVisible by remember { mutableStateOf(false) }
+    // Live activity aggregation for the One UI 7 Now Bar (lockscreen pill + unlocked status mini-pill).
+    val upcomingCalendarEvent = com.tyejaedon.coverscreenos.notifications.rememberUpcomingCalendarEvent()
+    val nowBarActivities = remember(notifications, batteryStatus, upcomingCalendarEvent) {
+        buildNowBarActivities(
+            notifications = notifications,
+            batteryStatus = batteryStatus,
+            calendarEvent = upcomingCalendarEvent
+        )
+    }
+    var expandedNowBarActivityId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(nowBarActivities) {
+        if (nowBarActivities.isEmpty()) {
+            expandedNowBarActivityId = null
+        } else if (expandedNowBarActivityId != null && nowBarActivities.none { it.id == expandedNowBarActivityId }) {
+            expandedNowBarActivityId = nowBarActivities.first().id
+        }
+    }
     // DataStore telemetry helper recording IME picker launch attempts.
     val inputTelemetryStore = remember(context) { InputTelemetryStore(context.applicationContext) }
 
@@ -546,7 +572,7 @@ private fun InteractiveSection(
     }
 
     fun openWidgetTileFromLockscreen() {
-        if (pagerState.currentPage != LOCK_PAGER_PAGE_INDEX || isWidgetTileVisible || isQuickSettingsVisible || isRecentsVisible) return
+        if (pagerState.currentPage != LOCK_PAGER_PAGE_INDEX || isWidgetTileVisible || isQuickSettingsVisible || isRecentsVisible || expandedNowBarActivityId != null) return
         if (latestIsDeviceLocked) {
             dismissSearchInput()
             latestOnRequestUnlock()
@@ -556,7 +582,7 @@ private fun InteractiveSection(
     }
 
     fun openQuickSettingsFromLockscreen() {
-        if (pagerState.currentPage != LOCK_PAGER_PAGE_INDEX || isQuickSettingsVisible || isWidgetTileVisible || isRecentsVisible) return
+        if (pagerState.currentPage != LOCK_PAGER_PAGE_INDEX || isQuickSettingsVisible || isWidgetTileVisible || isRecentsVisible || expandedNowBarActivityId != null) return
         isQuickSettingsVisible = true
     }
 
@@ -795,6 +821,9 @@ private fun InteractiveSection(
                                         )
                                     },
                                     hazeState = hazeState,
+                                    useGlassmorphism = notificationGlassmorphismEnabled,
+                                    hideOngoingNotifications = hideOngoingNotifications,
+                                    onToggleHideOngoing = onHideOngoingNotificationsChanged,
                                     modifier = Modifier.fillMaxSize()
                                 )
                             }
@@ -844,6 +873,7 @@ private fun InteractiveSection(
                                 ) {
                                     LockAndDockTile(
                                         notifications = notifications,
+                                        nowBarActivities = nowBarActivities,
                                         timeLabel = timeLabel,
                                         dateLabel = dateLabel,
                                         batteryStatus = batteryStatus,
@@ -865,6 +895,10 @@ private fun InteractiveSection(
                                         onNotificationOpen = { model ->
                                             dismissSearchInput()
                                             CoverNotificationListenerService.openNotificationFromOverlay(context, model)
+                                        },
+                                        onExpandNowBar = { activityId ->
+                                            dismissSearchInput()
+                                            expandedNowBarActivityId = activityId
                                         },
                                         onAppSelected = { app ->
                                             dismissSearchInput()
@@ -1042,50 +1076,111 @@ private fun InteractiveSection(
 
                 GridPageLetterTooltip(
                     letter = hintedGridLetter,
-                    visible = !isWidgetTileVisible && !isQuickSettingsVisible && !isRecentsVisible && showPageLetterTooltip && hintedGridLetter != null,
+                    visible = !isWidgetTileVisible && !isQuickSettingsVisible && !isRecentsVisible && expandedNowBarActivityId == null && showPageLetterTooltip && hintedGridLetter != null,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(top = 6.dp)
                 )
+
+                if (!isDeviceLocked &&
+                    pagerState.currentPage >= WIDGET_HOST_PAGE_INDEX &&
+                    !isWidgetTileVisible &&
+                    !isQuickSettingsVisible &&
+                    !isRecentsVisible &&
+                    expandedNowBarActivityId == null &&
+                    !(showPageLetterTooltip && hintedGridLetter != null) &&
+                    nowBarActivities.isNotEmpty()
+                ) {
+                    CoverStatusBarNowPill(
+                        activities = nowBarActivities,
+                        onClick = { activityId ->
+                            dismissSearchInput()
+                            expandedNowBarActivityId = activityId
+                        },
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+                            .padding(top = 6.dp)
+                    )
+                }
+
+                ExpandedNowBarModal(
+                    activities = nowBarActivities,
+                    selectedActivityId = expandedNowBarActivityId,
+                    isDeviceLocked = isDeviceLocked,
+                    onSelectActivity = { activityId -> expandedNowBarActivityId = activityId },
+                    onDismiss = { expandedNowBarActivityId = null },
+                    onMediaAction = { media, action ->
+                        CoverNotificationListenerService.performMediaTransportAction(
+                            media.notificationKey,
+                            action
+                        )
+                    },
+                    onNotificationAction = { notificationKey, actionIndex ->
+                        CoverNotificationListenerService.performNotificationAction(
+                            notificationKey = notificationKey,
+                            actionIndex = actionIndex
+                        )
+                    },
+                    onOpenNotification = { model ->
+                        CoverNotificationListenerService.openNotificationFromOverlay(context, model)
+                    },
+                    onLaunchPackage = { packageName ->
+                        CoverNotificationListenerService.launchNotificationSourceApp(context, packageName)
+                    },
+                    onOpenCalendar = {
+                        com.tyejaedon.coverscreenos.notifications.openCalendarOnCoverDisplay(context)
+                    },
+                    onRequestUnlock = {
+                        dismissSearchInput()
+                        onRequestUnlock()
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
             }
 
-            if (!isWidgetTileVisible && !isQuickSettingsVisible) {
-                if (!isRecentsVisible) {
-                    PageIndicator(
-                        pagerState = pagerState,
-                        pageCount = totalPageCount,
-                        modifier = Modifier.fillMaxWidth().padding(bottom = if (isDeviceLocked) 32.dp else 12.dp),
-                        onScrubActiveChanged = { active -> isIndicatorScrubbing = active }
-                    )
-                }
-                if (!isDeviceLocked) {
-                    CoverBottomGestureBar(
-                        onHomeGesture = {
-                            if (isRecentsVisible) {
-                                onDismissRecents()
-                            } else {
-                                uiScope.launch {
-                                    pagerState.animateScrollToPage(LOCK_PAGER_PAGE_INDEX)
-                                }
+            if (!isWidgetTileVisible && !isQuickSettingsVisible && !isRecentsVisible && expandedNowBarActivityId == null) {
+                PageIndicator(
+                    pagerState = pagerState,
+                    pageCount = totalPageCount,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = if (isDeviceLocked) 32.dp else 12.dp),
+                    onScrubActiveChanged = { active -> isIndicatorScrubbing = active }
+                )
+            }
+            if (!isDeviceLocked) {
+                CoverBottomGestureBar(
+                    onHomeGesture = {
+                        when {
+                            expandedNowBarActivityId != null -> expandedNowBarActivityId = null
+                            isQuickSettingsVisible -> closeQuickSettings()
+                            isWidgetTileVisible -> returnToLockscreenFromWidgetTile()
+                            isRecentsVisible -> onDismissRecents()
+                            else -> uiScope.launch {
+                                pagerState.animateScrollToPage(LOCK_PAGER_PAGE_INDEX)
                             }
-                        },
-                        onRecentsGesture = {
-                            if (!isRecentsVisible) {
-                                onRequestRecents()
+                        }
+                    },
+                    onRecentsGesture = {
+                        if (expandedNowBarActivityId != null) expandedNowBarActivityId = null
+                        if (isQuickSettingsVisible) closeQuickSettings()
+                        if (isWidgetTileVisible) returnToLockscreenFromWidgetTile()
+                        if (!isRecentsVisible) {
+                            onRequestRecents()
+                        }
+                    },
+                    onBackGesture = {
+                        when {
+                            expandedNowBarActivityId != null -> expandedNowBarActivityId = null
+                            isQuickSettingsVisible -> closeQuickSettings()
+                            isWidgetTileVisible -> returnToLockscreenFromWidgetTile()
+                            isRecentsVisible -> onDismissRecents()
+                            pagerState.currentPage != LOCK_PAGER_PAGE_INDEX -> uiScope.launch {
+                                pagerState.animateScrollToPage(LOCK_PAGER_PAGE_INDEX)
                             }
-                        },
-                        onBackGesture = {
-                            if (isRecentsVisible) {
-                                onDismissRecents()
-                            } else if (pagerState.currentPage != LOCK_PAGER_PAGE_INDEX) {
-                                uiScope.launch {
-                                    pagerState.animateScrollToPage(LOCK_PAGER_PAGE_INDEX)
-                                }
-                            }
-                        },
-                        modifier = Modifier.padding(bottom = 4.dp)
-                    )
-                }
+                        }
+                    },
+                    modifier = Modifier.padding(bottom = 4.dp)
+                )
             }
         }
     }

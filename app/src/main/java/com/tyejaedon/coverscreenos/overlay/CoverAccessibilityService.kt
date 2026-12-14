@@ -22,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tyejaedon.coverscreenos.datastore.LauncherSettings
+import com.tyejaedon.coverscreenos.notifications.AlarmPackageMatchers
 import com.tyejaedon.coverscreenos.overlay.surface.CoverComposeSurface
 import com.tyejaedon.coverscreenos.notifications.CallPackageMatchers
 import com.tyejaedon.coverscreenos.ui.launcher.CoverAppGridOverlay
@@ -104,7 +105,9 @@ class CoverAccessibilityService : AccessibilityService() {
             val hasAnyUserAppWindowAboveHome: Boolean = false,
             val activeUserAppPackage: String? = null,
             val coverHomePackage: String?,
-            val coverHomeClassName: String?
+            val coverHomeClassName: String?,
+            val hasActiveVolumeWindow: Boolean = false,
+            val activeAlarmPackage: String? = null
         )
 
         /** Returns `true` for third-party / user-launched apps and active Recents/Overview surfaces. */
@@ -142,6 +145,8 @@ class CoverAccessibilityService : AccessibilityService() {
             var coverHomePackage: String? = null
             var coverHomeClassName: String? = null
             var highestHomeLayer = Int.MIN_VALUE
+            var hasActiveVolumeWindow = false
+            var activeAlarmPackage: String? = null
 
             for (window in windows) {
                 if (window.displayId != displayId) continue
@@ -154,6 +159,22 @@ class CoverAccessibilityService : AccessibilityService() {
 
                 val windowTitle = runCatching { window.title?.toString()?.trim() }.getOrNull()
 
+                if ((windowPkg.startsWith("com.android.systemui") || windowPkg.startsWith("com.samsung.systemui")) &&
+                    CoverHomeSurfaceMatcher.isVolumeControlWindowClass(windowTitle)
+                ) {
+                    hasActiveVolumeWindow = true
+                }
+
+                if (activeAlarmPackage == null &&
+                    AlarmPackageMatchers.isAlarmAlertWindow(
+                        packageName = windowPkg,
+                        className = windowTitle,
+                        isAlarmNotificationActive = ForegroundService.isAlarmNotificationActive()
+                    )
+                ) {
+                    activeAlarmPackage = windowPkg
+                }
+
                 if (launchedPackage != null &&
                     windowPkg == launchedPackage &&
                     window.type == AccessibilityWindowInfo.TYPE_APPLICATION
@@ -161,12 +182,14 @@ class CoverAccessibilityService : AccessibilityService() {
                     hasLaunchedAppWindow = true
                 }
 
+                val isRecentsWindowTitle = CoverHomeSurfaceMatcher.isRecentsSurfaceClassName(windowTitle)
                 val isRecentPackageWithRecentsForeground =
-                    windowPkg == latestForegroundPackage &&
-                        CoverHomeSurfaceMatcher.isRecentsSurfaceClassName(latestForegroundClassName)
+                    isRecentsWindowTitle ||
+                        (windowPkg == latestForegroundPackage &&
+                            CoverHomeSurfaceMatcher.isRecentsSurfaceClassName(latestForegroundClassName))
 
                 // Track any non-home, non-system user application window (e.g., permission dialogs, OAuth tabs, chained activities, or active Recents).
-                if (window.type == AccessibilityWindowInfo.TYPE_APPLICATION &&
+                if ((window.type == AccessibilityWindowInfo.TYPE_APPLICATION || isRecentsWindowTitle) &&
                     (isRecentPackageWithRecentsForeground || isUserForegroundApplicationPackage(windowPkg, windowTitle)) &&
                     window.layer > highestUserAppLayer
                 ) {
@@ -221,7 +244,9 @@ class CoverAccessibilityService : AccessibilityService() {
                 hasAnyUserAppWindowAboveHome = hasAnyUserAppWindowAboveHome,
                 activeUserAppPackage = activeUserAppPackage,
                 coverHomePackage = coverHomePackage,
-                coverHomeClassName = coverHomeClassName
+                coverHomeClassName = coverHomeClassName,
+                hasActiveVolumeWindow = hasActiveVolumeWindow,
+                activeAlarmPackage = activeAlarmPackage
             )
         }
 
@@ -589,6 +614,20 @@ class CoverAccessibilityService : AccessibilityService() {
                     onDismissRecentApp = { pkg -> host.onDismissRecentApp(pkg) },
                     onClearAllRecentApps = { host.onClearAllRecentApps() },
                     onDismissRecents = { host.onSetRecentsSheetVisible(false) },
+                    hideOngoingNotifications = launcherSettings.hideOngoingNotifications,
+                    notificationGlassmorphismEnabled = launcherSettings.notificationGlassmorphismEnabled,
+                    onHideOngoingNotificationsChanged = { hide ->
+                        overlayScope.launch {
+                            runCatching {
+                                host.persistHideOngoingNotifications(hide)
+                            }.onFailure { error ->
+                                Log.w(
+                                    LAUNCHER_SURFACE_LOG_TAG,
+                                    "Unable to persist hideOngoingNotifications=$hide: ${error.message}"
+                                )
+                            }
+                        }
+                    },
                     onKeyboardStrategyChanged = { nextStrategy ->
                         overlayScope.launch {
                             runCatching {
@@ -827,6 +866,21 @@ class CoverAccessibilityService : AccessibilityService() {
         }
 
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            if (isVolumeControlWindow(foregroundPackage, effectiveClassName)) {
+                logReclaimDecision(eventTypeName, foregroundPackage, "volume_control_passthrough")
+                ForegroundService.requestVolumeControlPassthrough(fromWindowObservation = true)
+            } else if (shouldAllowAlarmAlertSurface(foregroundPackage, effectiveClassName)) {
+                logReclaimDecision(eventTypeName, foregroundPackage, "alarm_clock_passthrough")
+                ForegroundService.requestAlarmPassthrough(foregroundPackage)
+            } else if (ForegroundService.isOverlayActive || ForegroundService.isVolumeControlSuppressed()) {
+                val displayId = effectiveCoverDisplayId()
+                val snapshot = displayId?.let { inspectDisplayWindowState(displayId = it, launchedPackage = null) }
+                if (snapshot?.hasActiveVolumeWindow == true) {
+                    ForegroundService.requestVolumeControlPassthrough(fromWindowObservation = true)
+                } else if (snapshot?.activeAlarmPackage != null) {
+                    ForegroundService.requestAlarmPassthrough(snapshot.activeAlarmPackage)
+                }
+            }
             logReclaimDecision(
                 eventTypeName = eventTypeName,
                 packageName = foregroundPackage,
@@ -843,6 +897,18 @@ class CoverAccessibilityService : AccessibilityService() {
         if (shouldAllowIncomingCallSurface(foregroundPackage, foregroundClassName)) {
             logReclaimDecision(eventTypeName, foregroundPackage, "incoming_call_passthrough")
             ForegroundService.requestIncomingCallPassthrough(foregroundPackage)
+            return
+        }
+
+        if (isVolumeControlWindow(foregroundPackage, effectiveClassName)) {
+            logReclaimDecision(eventTypeName, foregroundPackage, "volume_control_passthrough")
+            ForegroundService.requestVolumeControlPassthrough(fromWindowObservation = true)
+            return
+        }
+
+        if (shouldAllowAlarmAlertSurface(foregroundPackage, effectiveClassName)) {
+            logReclaimDecision(eventTypeName, foregroundPackage, "alarm_clock_passthrough")
+            ForegroundService.requestAlarmPassthrough(foregroundPackage)
             return
         }
 
@@ -932,6 +998,13 @@ class CoverAccessibilityService : AccessibilityService() {
      * leaking to an underlying window.
      */
     override fun onKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && isVolumeHardwareKey(event.keyCode)) {
+            if (ForegroundService.isOverlayActive || ForegroundService.isVolumeControlSuppressed()) {
+                ForegroundService.requestVolumeControlPassthrough(fromWindowObservation = false)
+            }
+            return super.onKeyEvent(event)
+        }
+
         if (!ForegroundService.isOverlayActive) return super.onKeyEvent(event)
 
         if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_BACK) {
@@ -939,6 +1012,12 @@ class CoverAccessibilityService : AccessibilityService() {
         }
 
         return super.onKeyEvent(event)
+    }
+
+    private fun isVolumeHardwareKey(keyCode: Int): Boolean {
+        return keyCode == KeyEvent.KEYCODE_VOLUME_UP ||
+            keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||
+            keyCode == KeyEvent.KEYCODE_VOLUME_MUTE
     }
 
     /**
@@ -1102,6 +1181,23 @@ class CoverAccessibilityService : AccessibilityService() {
             packageName = packageName,
             className = className,
             isCallNotificationActive = ForegroundService.isCallNotificationActive()
+        )
+    }
+
+    /** Returns `true` if [packageName]/[className] identifies a SystemUI volume slider/dialog. */
+    private fun isVolumeControlWindow(packageName: String, className: String? = null): Boolean {
+        if (!packageName.startsWith("com.android.systemui") && !packageName.startsWith("com.samsung.systemui")) {
+            return false
+        }
+        return CoverHomeSurfaceMatcher.isVolumeControlWindowClass(className)
+    }
+
+    /** Returns `true` if [packageName]/[className] matches a firing alarm or timer alert surface. */
+    private fun shouldAllowAlarmAlertSurface(packageName: String, className: String? = null): Boolean {
+        return AlarmPackageMatchers.isAlarmAlertWindow(
+            packageName = packageName,
+            className = className,
+            isAlarmNotificationActive = ForegroundService.isAlarmNotificationActive()
         )
     }
 }
