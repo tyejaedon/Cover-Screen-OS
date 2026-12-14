@@ -1,7 +1,6 @@
 package com.tyejaedon.coverscreenos.ui
 
-import com.tyejaedon.coverscreenos.ui.launcher.rememberPackageIconBitmap
-import com.tyejaedon.coverscreenos.ui.launcher.rememberPackageLabel
+import android.text.format.DateUtils
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
@@ -13,7 +12,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,6 +44,7 @@ import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,23 +54,92 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tyejaedon.coverscreenos.models.CoverNotificationModel
 import com.tyejaedon.coverscreenos.notifications.CoverNotificationListenerService
+import com.tyejaedon.coverscreenos.ui.launcher.rememberPackageIconBitmap
+import com.tyejaedon.coverscreenos.ui.launcher.rememberPackageLabel
 import com.tyejaedon.coverscreenos.ui.theme.CoverOSDestructiveColor
 import com.tyejaedon.coverscreenos.ui.theme.LocalCoverPanelCornerRadius
-import com.tyejaedon.coverscreenos.ui.theme.oneui.CoverOneUIType
+import com.tyejaedon.coverscreenos.ui.theme.coverScreenContentPadding
 import com.tyejaedon.coverscreenos.ui.theme.oneui.CoverOneUITokens
-import com.tyejaedon.coverscreenos.ui.theme.oneui.oneUiChip
+import com.tyejaedon.coverscreenos.ui.theme.oneui.CoverOneUIType
+import com.tyejaedon.coverscreenos.ui.theme.oneui.OneUITheme
+import com.tyejaedon.coverscreenos.ui.theme.oneui.oneUiEffectiveAccent
 import com.tyejaedon.coverscreenos.ui.theme.oneui.oneUiIconSquircle
 import com.tyejaedon.coverscreenos.ui.theme.oneui.oneUiPanel
+import com.tyejaedon.coverscreenos.ui.theme.oneui.oneUiSolidPanel
 import com.tyejaedon.coverscreenos.ui.theme.oneui.oneUiSpring
-import com.tyejaedon.coverscreenos.ui.theme.coverScreenContentPadding
 import dev.chrisbanes.haze.HazeState
 
 private const val NOTIFICATION_RECENT_WINDOW_MS = 60L * 60L * 1000L // "Now" vs "Earlier" boundary.
+
+internal object NotificationPanelTestTags {
+    const val HEADER_TITLE = "notification_panel_header"
+    const val HEADER_COUNT = "notification_panel_header_count"
+    const val CLEAR_ALL_BUTTON = "notification_panel_clear_all"
+    const val ONGOING_TOGGLE = "notification_panel_ongoing_toggle"
+    const val ONGOING_HIDDEN_HINT = "notification_panel_ongoing_hidden_hint"
+    fun groupHeaderTag(packageName: String) = "notification_group_header_$packageName"
+    fun groupExpandTag(packageName: String) = "notification_group_expand_$packageName"
+}
+
+@Immutable
+private data class NotificationPanelPalette(
+    val isGlass: Boolean,
+    val backdropColor: Color,
+    val headerText: Color,
+    val sectionText: Color,
+    val cardPrimaryText: Color,
+    val cardSecondaryText: Color,
+    val chipFill: Color,
+    val chipBorder: Color,
+    val dividerColor: Color,
+    val iconWellFill: Color,
+    val accentColor: Color
+)
+
+@Composable
+private fun rememberNotificationPanelPalette(isGlass: Boolean): NotificationPanelPalette {
+    val accent = oneUiEffectiveAccent()
+    val colors = OneUITheme.colors
+    return remember(isGlass, colors, accent) {
+        if (isGlass) {
+            NotificationPanelPalette(
+                isGlass = true,
+                backdropColor = Color.Transparent,
+                headerText = Color.White,
+                sectionText = Color.White.copy(alpha = 0.80f),
+                cardPrimaryText = Color.White,
+                cardSecondaryText = Color.White.copy(alpha = 0.74f),
+                chipFill = Color.White.copy(alpha = 0.14f),
+                chipBorder = Color.White.copy(alpha = 0.24f),
+                dividerColor = Color.White.copy(alpha = 0.10f),
+                iconWellFill = Color.White.copy(alpha = 0.12f),
+                accentColor = accent
+            )
+        } else {
+            NotificationPanelPalette(
+                isGlass = false,
+                backdropColor = colors.canvasBackground.copy(alpha = 0.84f),
+                headerText = colors.textPrimary,
+                sectionText = colors.textSecondary,
+                cardPrimaryText = colors.textPrimary,
+                cardSecondaryText = colors.textSecondary,
+                chipFill = colors.cardSurfaceVariant.copy(alpha = 0.92f),
+                chipBorder = colors.hairlineBorder,
+                dividerColor = colors.textPrimary.copy(alpha = 0.08f),
+                iconWellFill = colors.cardSurfaceVariant.copy(alpha = 0.75f),
+                accentColor = accent
+            )
+        }
+    }
+}
 
 // Fade + spring-slide transitions when expanding or collapsing stacked notifications inside an app card.
 private val notificationGroupExpandEnter = fadeIn(animationSpec = tween(180, delayMillis = 50)) +
@@ -96,98 +167,159 @@ private data class NotificationProviderGroup(
 )
 
 /**
- * Aggregates flat [notifications] into per-package groups sorted by the most recent `postTime`
- * both within each app card and across the resulting list of provider groups.
+ * Aggregates flat [notifications] into per-package groups sorted by Android shade rank
+ * (`systemRank` ascending), with `postTime` descending as tie-breaker both within each app card
+ * and across the resulting list of provider groups.
  */
 private fun groupNotificationsByProvider(notifications: List<CoverNotificationModel>): List<NotificationProviderGroup> {
+    val notificationComparator = compareBy<CoverNotificationModel> { it.systemRank }
+        .thenByDescending { it.postTime }
+
     return notifications
-        .sortedByDescending { it.postTime }
+        .sortedWith(notificationComparator)
         .groupBy { it.packageName }
-        .map { (pkg, list) -> NotificationProviderGroup(pkg, list.sortedByDescending { it.postTime }) }
-        .sortedByDescending { it.notifications.firstOrNull()?.postTime ?: 0L }
+        .map { (pkg, list) -> NotificationProviderGroup(pkg, list.sortedWith(notificationComparator)) }
+        .sortedWith(
+            compareBy<NotificationProviderGroup> { group ->
+                group.notifications.minOfOrNull { it.systemRank } ?: Int.MAX_VALUE
+            }.thenByDescending { group ->
+                group.notifications.maxOfOrNull { it.postTime } ?: 0L
+            }
+        )
 }
 
-/** Pill toggle allowing the user to collapse or expand ongoing/non-clearable notifications. */
+private fun formatNotificationRelativeTime(postTimeMs: Long, nowMs: Long = System.currentTimeMillis()): String {
+    if (postTimeMs <= 0L) return ""
+    val diffMs = (nowMs - postTimeMs).coerceAtLeast(0L)
+    return when {
+        diffMs < DateUtils.MINUTE_IN_MILLIS -> "Now"
+        diffMs < DateUtils.HOUR_IN_MILLIS -> "${diffMs / DateUtils.MINUTE_IN_MILLIS}m"
+        diffMs < DateUtils.DAY_IN_MILLIS -> "${diffMs / DateUtils.HOUR_IN_MILLIS}h"
+        else -> "${diffMs / DateUtils.DAY_IN_MILLIS}d"
+    }
+}
+
+/** One UI tonal pill toggle allowing the user to collapse or expand ongoing/non-clearable notifications. */
 @Composable
-private fun OngoingCollapseToggle(collapseOngoing: Boolean, ongoingCount: Int, onToggle: () -> Unit) {
-    val label = if (collapseOngoing) "Show ongoing ($ongoingCount)" else "Hide ongoing"
-    Box(
+private fun OngoingCollapseToggle(
+    collapseOngoing: Boolean,
+    ongoingCount: Int,
+    palette: NotificationPanelPalette,
+    onToggle: () -> Unit
+) {
+    val label = if (collapseOngoing) "Ongoing · $ongoingCount" else "Hide ongoing · $ongoingCount"
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 2.dp),
-        contentAlignment = Alignment.CenterEnd
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.Start
     ) {
         Row(
             modifier = Modifier
-                .oneUiChip()
+                .testTag(NotificationPanelTestTags.ONGOING_TOGGLE)
+                .clip(CircleShape)
+                .background(palette.chipFill)
+                .border(1.dp, palette.chipBorder, CircleShape)
                 .clickable(onClick = onToggle)
-                .padding(horizontal = 10.dp, vertical = 4.dp),
+                .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Text(
                 text = label,
-                style = CoverOneUIType.chipLabel,
-                color = Color.White.copy(alpha = 0.9f)
+                style = CoverOneUIType.chipLabel.copy(letterSpacing = 0.2.sp),
+                color = palette.cardPrimaryText
             )
             Icon(
                 imageVector = if (collapseOngoing) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowUp,
-                contentDescription = null,
-                tint = Color.White.copy(alpha = 0.8f),
-                modifier = Modifier.size(12.dp)
+                contentDescription = if (collapseOngoing) "Show ongoing notifications" else "Hide ongoing notifications",
+                tint = palette.sectionText,
+                modifier = Modifier.size(14.dp)
             )
         }
     }
 }
 
-/** Sticky bucket header ("Now" or "Earlier") displayed above grouped notification cards. */
+/** Sticky One UI bucket header ("Now" or "Earlier") displayed above grouped notification cards. */
 @Composable
-private fun NotificationSectionHeader(title: String) {
+private fun NotificationSectionHeader(
+    title: String,
+    palette: NotificationPanelPalette
+) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp)
+            .padding(horizontal = 8.dp, vertical = 4.dp)
     ) {
         Text(
             text = title,
-            style = CoverOneUIType.sectionTitle.copy(fontSize = 14.sp),
-            color = Color.White.copy(alpha = 0.85f)
+            style = OneUITheme.typography.labelMedium.copy(fontSize = 13.sp),
+            color = palette.sectionText
         )
     }
 }
 
-/** Action chip that dismisses all clearable notifications via `CoverNotificationListenerService`. */
+/** One UI header bar anchoring the cover notification shade with an unread count and Clear all pill. */
 @Composable
-private fun NotificationClearAllButton(
-    enabled: Boolean,
-    onClearAll: () -> Unit,
-    modifier: Modifier = Modifier
+private fun NotificationPanelHeader(
+    totalCount: Int,
+    hasClearable: Boolean,
+    palette: NotificationPanelPalette,
+    onClearAll: () -> Unit
 ) {
-    Box(
-        modifier = modifier.fillMaxWidth(),
-        contentAlignment = Alignment.CenterEnd
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text(
-            text = "Clear all",
-            style = CoverOneUIType.chipLabel,
-            color = if (enabled) Color.White else Color.White.copy(alpha = 0.45f),
-            modifier = Modifier
-                .oneUiChip()
-                .clickable(enabled = enabled, onClick = onClearAll)
-                .padding(horizontal = 10.dp, vertical = 4.dp)
+            text = "Notifications",
+            style = CoverOneUIType.sectionTitle.copy(fontSize = 18.sp),
+            color = palette.headerText,
+            modifier = Modifier.testTag(NotificationPanelTestTags.HEADER_TITLE)
         )
+        if (totalCount > 0) {
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(palette.accentColor.copy(alpha = if (palette.isGlass) 0.28f else 0.16f))
+                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = totalCount.toString(),
+                    style = CoverOneUIType.chipLabel.copy(letterSpacing = 0.sp),
+                    color = if (palette.isGlass) Color.White else palette.accentColor,
+                    modifier = Modifier.testTag(NotificationPanelTestTags.HEADER_COUNT)
+                )
+            }
+        }
+        Spacer(modifier = Modifier.weight(1f))
+        if (hasClearable) {
+            Text(
+                text = "Clear all",
+                style = CoverOneUIType.chipLabel.copy(letterSpacing = 0.2.sp),
+                color = palette.cardPrimaryText,
+                modifier = Modifier
+                    .testTag(NotificationPanelTestTags.CLEAR_ALL_BUTTON)
+                    .clip(CircleShape)
+                    .background(palette.chipFill)
+                    .border(1.dp, palette.chipBorder, CircleShape)
+                    .clickable(onClick = onClearAll)
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            )
+        }
     }
 }
 
 /**
  * Cover-screen notification shade panel rendered inside the overlay.
  *
- * Partitions incoming [notifications] into collapsible ongoing items (`isOngoing || !isClearable`)
- * and dismissible items grouped by source package (`packageName`), then splits clearable groups into
- * `"Now"` (within [NOTIFICATION_RECENT_WINDOW_MS]) and `"Earlier"` sticky-header sections inside a
- * `LazyColumn`. Frosted-glass card backgrounds are driven by [hazeState], taps delegate to
- * [onNotificationOpen] (where the host triggers the notification's action/`PendingIntent`), and
- * clear-all / swipe-to-dismiss actions call into `CoverNotificationListenerService`.
+ * Uses solid One UI 8 card surfaces by default ([useGlassmorphism] = `false`) or frosted Haze blur
+ * when opted in, keeps ongoing/non-clearable items collapsed by default ([hideOngoingNotifications]),
+ * and persists toggle state via [onToggleHideOngoing].
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -195,17 +327,36 @@ internal fun NotificationsPanelTile(
     notifications: List<CoverNotificationModel>,
     onNotificationOpen: (CoverNotificationModel) -> Unit,
     modifier: Modifier = Modifier,
-    hazeState: HazeState? = null
-) {
-    // User-controlled toggle that tucks persistent/ongoing cards out of the main scroll list.
-    var collapseOngoing by remember { mutableStateOf(false) }
-
-    // Partition incoming alerts into persistent/non-clearable items vs. normal dismissible items.
-    val ongoingNotifications = remember(notifications) {
-        notifications.filter { it.isOngoing || !it.isClearable }
+    hazeState: HazeState? = null,
+    useGlassmorphism: Boolean = false,
+    hideOngoingNotifications: Boolean = true,
+    onToggleHideOngoing: (Boolean) -> Unit = {},
+    onDismissNotification: (String) -> Unit = { key ->
+        CoverNotificationListenerService.dismissNotificationFromOverlay(key)
+    },
+    onClearAllNotifications: () -> Unit = {
+        CoverNotificationListenerService.clearAllNotificationsFromOverlay()
     }
-    val importantNotifications = remember(notifications) {
-        notifications.filterNot { it.isOngoing || !it.isClearable }
+) {
+    val effectiveHazeState = if (useGlassmorphism) hazeState else null
+    val palette = rememberNotificationPanelPalette(isGlass = effectiveHazeState != null)
+
+    // Media playback sessions live in the Now Bar, so keep them out of the notification list.
+    val panelNotifications = remember(notifications) {
+        notifications.filterNot { it.isMediaNotification }
+    }
+    // Partition incoming alerts into persistent/non-clearable items vs. normal dismissible items.
+    val ongoingNotifications = remember(panelNotifications) {
+        panelNotifications.filter { it.isOngoing || !it.isClearable }
+    }
+    val importantNotifications = remember(panelNotifications) {
+        panelNotifications.filterNot { it.isOngoing || !it.isClearable }
+    }
+    val visiblePanelCount = if (hideOngoingNotifications) importantNotifications.size else panelNotifications.size
+    val hasVisibleClearable = if (hideOngoingNotifications) {
+        importantNotifications.any { it.isClearable }
+    } else {
+        panelNotifications.any { it.isClearable }
     }
     // Group notifications by sender app so multiple messages from one app collapse into one card.
     val ongoingGroupedNotifications = remember(ongoingNotifications) {
@@ -222,31 +373,36 @@ internal fun NotificationsPanelTile(
         importantGroupedNotifications.filterNot { isRecentGroup(it) }
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
-        if (notifications.isEmpty()) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(palette.backdropColor)
+    ) {
+        if (panelNotifications.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(42.dp)
+                            .size(46.dp)
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.08f)),
+                            .background(palette.chipFill)
+                            .border(1.dp, palette.chipBorder, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Filled.NotificationsNone,
                             contentDescription = null,
-                            tint = Color.White.copy(alpha = 0.45f),
+                            tint = palette.sectionText,
                             modifier = Modifier.size(22.dp)
                         )
                     }
                     Text(
-                        text = "No new notifications",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.65f)
+                        text = "No notifications",
+                        style = OneUITheme.typography.bodyMedium,
+                        color = palette.sectionText
                     )
                 }
             }
@@ -255,47 +411,72 @@ internal fun NotificationsPanelTile(
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = coverScreenContentPadding(horizontal = 4.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            contentPadding = coverScreenContentPadding(horizontal = 6.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (notifications.any { it.isClearable }) {
-                item(key = "clear_all") {
-                    NotificationClearAllButton(
-                        enabled = true,
-                        onClearAll = {
-                            CoverNotificationListenerService.clearAllNotificationsFromOverlay()
-                        },
-                        modifier = Modifier.padding(bottom = 2.dp)
-                    )
-                }
+            item(key = "panel_header") {
+                NotificationPanelHeader(
+                    totalCount = visiblePanelCount,
+                    hasClearable = hasVisibleClearable,
+                    palette = palette,
+                    onClearAll = onClearAllNotifications
+                )
             }
 
             if (ongoingNotifications.isNotEmpty()) {
                 item(key = "ongoing_toggle") {
                     OngoingCollapseToggle(
-                        collapseOngoing = collapseOngoing,
+                        collapseOngoing = hideOngoingNotifications,
                         ongoingCount = ongoingNotifications.size,
-                        onToggle = { collapseOngoing = !collapseOngoing }
+                        palette = palette,
+                        onToggle = { onToggleHideOngoing(!hideOngoingNotifications) }
                     )
                 }
 
-                if (!collapseOngoing) {
+                if (!hideOngoingNotifications) {
                     items(
                         items = ongoingGroupedNotifications,
                         key = { "ongoing_${it.packageName}" }
                     ) { group ->
                         NotificationProviderGroupCard(
                             group = group,
+                            palette = palette,
                             onNotificationOpen = onNotificationOpen,
-                            hazeState = hazeState
+                            onDismissNotification = onDismissNotification,
+                            hazeState = effectiveHazeState
                         )
+                    }
+                } else if (nowGroups.isEmpty() && earlierGroups.isEmpty()) {
+                    item(key = "ongoing_hidden_hint") {
+                        val cardShape = RoundedCornerShape(LocalCoverPanelCornerRadius.current)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag(NotificationPanelTestTags.ONGOING_HIDDEN_HINT)
+                                .then(
+                                    if (effectiveHazeState != null) {
+                                        Modifier.oneUiPanel(shape = cardShape, hazeState = effectiveHazeState)
+                                    } else {
+                                        Modifier.oneUiSolidPanel(shape = cardShape)
+                                    }
+                                )
+                                .padding(horizontal = 16.dp, vertical = 18.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Ongoing notifications hidden",
+                                style = OneUITheme.typography.bodyMedium,
+                                color = palette.sectionText,
+                                textAlign = TextAlign.Center
+                            )
+                        }
                     }
                 }
             }
 
             if (nowGroups.isNotEmpty()) {
                 stickyHeader(key = "header_now") {
-                    NotificationSectionHeader("Now")
+                    NotificationSectionHeader("Now", palette)
                 }
                 items(
                     items = nowGroups,
@@ -303,15 +484,17 @@ internal fun NotificationsPanelTile(
                 ) { group ->
                     NotificationProviderGroupCard(
                         group = group,
+                        palette = palette,
                         onNotificationOpen = onNotificationOpen,
-                        hazeState = hazeState
+                        onDismissNotification = onDismissNotification,
+                        hazeState = effectiveHazeState
                     )
                 }
             }
 
             if (earlierGroups.isNotEmpty()) {
                 stickyHeader(key = "header_earlier") {
-                    NotificationSectionHeader("Earlier")
+                    NotificationSectionHeader("Earlier", palette)
                 }
                 items(
                     items = earlierGroups,
@@ -319,8 +502,10 @@ internal fun NotificationsPanelTile(
                 ) { group ->
                     NotificationProviderGroupCard(
                         group = group,
+                        palette = palette,
                         onNotificationOpen = onNotificationOpen,
-                        hazeState = hazeState
+                        onDismissNotification = onDismissNotification,
+                        hazeState = effectiveHazeState
                     )
                 }
             }
@@ -339,40 +524,42 @@ private fun isRecentGroup(group: NotificationProviderGroup): Boolean {
 }
 
 /**
- * Grouped notification card for a single source app (`group.packageName`).
- *
- * Resolves the app icon and label asynchronously via [rememberPackageIconBitmap] and
- * [rememberPackageLabel], applies One UI frosted-glass blur via `oneUiPanel(..., hazeState)`,
- * collapses groups with more than 2 items behind a `"Show N more"` / `"Show less"` toggle,
- * and routes per-row swipe-to-dismiss gestures to
- * `CoverNotificationListenerService.dismissNotificationFromOverlay`.
+ * One UI grouped notification card for a single source app (`group.packageName`).
  */
 @Composable
 private fun NotificationProviderGroupCard(
     group: NotificationProviderGroup,
+    palette: NotificationPanelPalette,
     onNotificationOpen: (CoverNotificationModel) -> Unit,
+    onDismissNotification: (String) -> Unit,
     modifier: Modifier = Modifier,
     hazeState: HazeState? = null
 ) {
     val cardShape = RoundedCornerShape(LocalCoverPanelCornerRadius.current)
-    // App icon and friendly app title resolved off-thread from PackageManager + caches.
     val providerIcon = rememberPackageIconBitmap(group.packageName)
     val providerLabel = rememberPackageLabel(group.packageName)
-    // Whether the user tapped "Show N more" to reveal all alerts beyond the 2-row summary.
     var isExpanded by remember(group.packageName) { mutableStateOf(false) }
     val providerNotifications = group.notifications
+    val latestPostTime = providerNotifications.maxOfOrNull { it.postTime } ?: 0L
+    val timeLabel = remember(latestPostTime) { formatNotificationRelativeTime(latestPostTime) }
 
-    // Show at most 2 alerts per app when collapsed so a busy chat app doesn't hog the screen.
-    val visibleNotifications = if (isExpanded || providerNotifications.size <= 2) {
+    // Collapse multi-notification apps to 1 top preview row by default (matching One UI cards).
+    val visibleNotifications = if (isExpanded || providerNotifications.size <= 1) {
         providerNotifications
     } else {
-        providerNotifications.take(2)
+        providerNotifications.take(1)
+    }
+
+    val panelModifier = if (hazeState != null) {
+        Modifier.oneUiPanel(shape = cardShape, hazeState = hazeState)
+    } else {
+        Modifier.oneUiSolidPanel(shape = cardShape)
     }
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .oneUiPanel(shape = cardShape, hazeState = hazeState)
+            .then(panelModifier)
             .animateContentSize(animationSpec = oneUiSpring()),
         color = Color.Transparent,
         shape = cardShape
@@ -380,48 +567,81 @@ private fun NotificationProviderGroupCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag(NotificationPanelTestTags.groupHeaderTag(group.packageName))
+                    .clip(RoundedCornerShape(CoverOneUITokens.radiusChip))
+                    .then(
+                        if (providerNotifications.size > 1) {
+                            Modifier.clickable { isExpanded = !isExpanded }
+                        } else {
+                            Modifier
+                        }
+                    ),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
-                        .oneUiIconSquircle(12.dp)
-                        .background(Color.White.copy(alpha = 0.1f)),
+                        .size(30.dp)
+                        .oneUiIconSquircle(10.dp)
+                        .background(palette.iconWellFill),
                     contentAlignment = Alignment.Center
                 ) {
                     if (providerIcon != null) {
-                        androidx.compose.foundation.Image(
+                        Image(
                             bitmap = providerIcon,
                             contentDescription = null,
-                            modifier = Modifier.size(26.dp)
+                            modifier = Modifier.size(22.dp)
                         )
                     }
                 }
 
                 Text(
                     text = providerLabel,
-                    style = CoverOneUIType.tileTitle,
-                    color = Color.White.copy(alpha = 0.9f),
+                    style = CoverOneUIType.tileSubtitle.copy(fontWeight = FontWeight.SemiBold),
+                    color = palette.sectionText,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
 
-                if (providerNotifications.size > 1) {
+                if (timeLabel.isNotEmpty()) {
                     Text(
-                        text = providerNotifications.size.toString(),
-                        style = CoverOneUIType.chipLabel,
-                        color = Color.White,
-                        modifier = Modifier
-                            .oneUiChip()
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                        text = timeLabel,
+                        style = CoverOneUIType.chipLabel.copy(
+                            fontWeight = FontWeight.Normal,
+                            letterSpacing = 0.sp
+                        ),
+                        color = palette.sectionText
                     )
+                }
+
+                if (providerNotifications.size > 1) {
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(palette.accentColor.copy(alpha = if (palette.isGlass) 0.28f else 0.16f))
+                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = providerNotifications.size.toString(),
+                            style = CoverOneUIType.chipLabel.copy(letterSpacing = 0.sp),
+                            color = if (palette.isGlass) Color.White else palette.accentColor
+                        )
+                        Icon(
+                            imageVector = if (isExpanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                            contentDescription = if (isExpanded) "Collapse notifications" else "Expand notifications",
+                            tint = if (palette.isGlass) Color.White else palette.accentColor,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
                 }
             }
 
@@ -432,27 +652,25 @@ private fun NotificationProviderGroupCard(
                 visibleNotifications.forEachIndexed { index, notification ->
                     NotificationGroupRow(
                         notification = notification,
+                        palette = palette,
                         onOpen = { onNotificationOpen(notification) },
-                        onDismiss = {
-                            CoverNotificationListenerService.dismissNotificationFromOverlay(
-                                notification.notificationKey
-                            )
-                        }
+                        onDismiss = { onDismissNotification(notification.notificationKey) }
                     )
 
                     if (index < visibleNotifications.lastIndex) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(1.dp)
-                                .background(Color.White.copy(alpha = 0.05f))
+                                .padding(horizontal = 4.dp)
+                                .height(0.75.dp)
+                                .background(palette.dividerColor)
                         )
                     }
                 }
             }
 
             AnimatedVisibility(
-                visible = providerNotifications.size > 2,
+                visible = providerNotifications.size > 1,
                 enter = notificationGroupExpandEnter,
                 exit = notificationGroupExpandExit
             ) {
@@ -463,12 +681,15 @@ private fun NotificationProviderGroupCard(
                 ) {
                     Text(
                         text = if (isExpanded) "Show less" else "Show $hiddenCount more",
-                        style = CoverOneUIType.chipLabel,
-                        color = Color.White.copy(alpha = 0.7f),
+                        style = CoverOneUIType.chipLabel.copy(letterSpacing = 0.2.sp),
+                        color = palette.cardPrimaryText,
                         modifier = Modifier
-                            .oneUiChip()
+                            .testTag(NotificationPanelTestTags.groupExpandTag(group.packageName))
+                            .clip(CircleShape)
+                            .background(palette.chipFill)
+                            .border(1.dp, palette.chipBorder, CircleShape)
                             .clickable { isExpanded = !isExpanded }
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                            .padding(horizontal = 12.dp, vertical = 5.dp)
                     )
                 }
             }
@@ -487,11 +708,11 @@ private fun NotificationProviderGroupCard(
 @Composable
 private fun NotificationGroupRow(
     notification: CoverNotificationModel,
+    palette: NotificationPanelPalette,
     onOpen: () -> Unit,
     onDismiss: () -> Unit
 ) {
     // Require a 60% horizontal drag before committing dismissal to prevent accidental swipes while scrolling.
-    // Tracks the user's horizontal swipe progress and settled/dismissed state for this row.
     val dismissState = rememberSwipeToDismissBoxState(
         initialValue = SwipeToDismissBoxValue.Settled,
         positionalThreshold = { totalDistance -> totalDistance * 0.6f }
@@ -508,10 +729,9 @@ private fun NotificationGroupRow(
         enableDismissFromEndToStart = false,
         enableDismissFromStartToEnd = notification.isClearable,
         backgroundContent = {
-            // Smoothly tints the swipe reveal backdrop red once the drag passes the dismiss threshold.
             val color by animateColorAsState(
                 targetValue = when (dismissState.targetValue) {
-                    SwipeToDismissBoxValue.StartToEnd -> CoverOSDestructiveColor.copy(alpha = 0.5f)
+                    SwipeToDismissBoxValue.StartToEnd -> CoverOSDestructiveColor.copy(alpha = 0.65f)
                     else -> Color.Transparent
                 },
                 animationSpec = oneUiSpring(),
@@ -552,15 +772,18 @@ private fun NotificationGroupRow(
                 ) {
                     Text(
                         text = notification.title,
-                        style = CoverOneUIType.tileTitle,
-                        color = Color.White,
+                        style = CoverOneUIType.tileTitle.copy(
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = palette.cardPrimaryText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = notification.previewText.ifBlank { "Tap to open" },
                         style = CoverOneUIType.tileSubtitle,
-                        color = Color.White.copy(alpha = 0.75f),
+                        color = palette.cardSecondaryText,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -569,13 +792,18 @@ private fun NotificationGroupRow(
                 if (notification.isOngoing || !notification.isClearable) {
                     Box(
                         modifier = Modifier
-                            .oneUiChip()
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                            .clip(CircleShape)
+                            .background(palette.chipFill)
+                            .border(1.dp, palette.chipBorder, CircleShape)
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
                     ) {
                         Text(
                             text = "Ongoing",
-                            style = CoverOneUIType.chipLabel,
-                            color = Color.White.copy(alpha = 0.85f)
+                            style = CoverOneUIType.chipLabel.copy(
+                                fontSize = 11.sp,
+                                letterSpacing = 0.2.sp
+                            ),
+                            color = palette.sectionText
                         )
                     }
                 }
@@ -583,4 +811,3 @@ private fun NotificationGroupRow(
         }
     )
 }
-

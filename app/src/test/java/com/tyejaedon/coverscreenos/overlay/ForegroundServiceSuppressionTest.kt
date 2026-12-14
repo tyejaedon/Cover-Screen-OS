@@ -325,6 +325,93 @@ class ForegroundServiceSuppressionTest {
         }
     }
 
+    @Test
+    fun `volume control passthrough suppresses active overlay and restores after hold window`() {
+        mockkObject(com.tyejaedon.coverscreenos.helpers.ForegroundServiceHelper)
+        try {
+            every { com.tyejaedon.coverscreenos.helpers.ForegroundServiceHelper.hasCoreOverlayPermissions(any()) } returns true
+            invoke("requestVolumeControlPassthroughInternal", false)
+
+            assertTrue(state.isOverlaySuppressedForAppLaunch)
+            assertEquals(OverlaySuppressionReason.VOLUME_CONTROL, state.suppressionReason)
+
+            ShadowSystemClock.advanceBy(Duration.ofMillis(1_000L))
+            invoke("maybeResumeOverlayAfterAppLaunch", "poll")
+            assertTrue(state.isOverlaySuppressedForAppLaunch)
+
+            ShadowSystemClock.advanceBy(Duration.ofMillis(2_500L))
+            invoke("maybeResumeOverlayAfterAppLaunch", "poll")
+            assertFalse(state.isOverlaySuppressedForAppLaunch)
+            assertEquals(OverlaySuppressionReason.NONE, state.suppressionReason)
+        } finally {
+            unmockkObject(com.tyejaedon.coverscreenos.helpers.ForegroundServiceHelper)
+        }
+    }
+
+    @Test
+    fun `alarm clock passthrough suppresses overlay while alarm notification active and restores when dismissed`() {
+        mockkObject(com.tyejaedon.coverscreenos.helpers.ForegroundServiceHelper)
+        try {
+            every { com.tyejaedon.coverscreenos.helpers.ForegroundServiceHelper.hasCoreOverlayPermissions(any()) } returns true
+            val updateMethod = ForegroundService::class.java.getDeclaredMethod(
+                "updateAlarmNotificationStateInternal",
+                Boolean::class.javaPrimitiveType,
+                String::class.java
+            ).apply { isAccessible = true }
+
+            updateMethod.invoke(service, true, "com.sec.android.app.clockpackage")
+            assertTrue(state.isOverlaySuppressedForAppLaunch)
+            assertEquals(OverlaySuppressionReason.ALARM_CLOCK, state.suppressionReason)
+
+            ShadowSystemClock.advanceBy(Duration.ofMillis(500L))
+            invoke("maybeResumeOverlayAfterAppLaunch", "poll")
+            assertTrue(state.isOverlaySuppressedForAppLaunch)
+
+            ShadowSystemClock.advanceBy(Duration.ofMillis(3_500L))
+            updateMethod.invoke(service, false, null)
+            assertFalse(state.isOverlaySuppressedForAppLaunch)
+            assertEquals(OverlaySuppressionReason.NONE, state.suppressionReason)
+        } finally {
+            unmockkObject(com.tyejaedon.coverscreenos.helpers.ForegroundServiceHelper)
+        }
+    }
+
+    @Test
+    fun `mid-app alarm clock preserves prior app and downgrades back to app launch when alarm ends`() {
+        startSuppression("com.example.first")
+        state.markSuppressionStarted(
+            packageName = "com.sec.android.app.clockpackage",
+            reason = OverlaySuppressionReason.ALARM_CLOCK,
+            nowElapsedMs = SystemClock.elapsedRealtime() - 1_000L
+        )
+        assertEquals("com.example.first", state.priorAppLaunchPackageName)
+
+        state.alarmPassthroughPackage = null
+        state.alarmNotificationActive = false
+        foregroundPackage = "com.example.first"
+        foregroundEventAgeMs = 0L
+
+        invoke("maybeResumeOverlayAfterAppLaunch", "poll")
+
+        assertTrue(state.isOverlaySuppressedForAppLaunch)
+        assertEquals(OverlaySuppressionReason.APP_LAUNCH, state.suppressionReason)
+        assertEquals("com.example.first", state.launchSuppressedPackageName)
+    }
+
+    @Test
+    fun `native recents from overlay tiles ignores stale pre-recents SubHomeActivity signal`() {
+        startSuppression(SystemRecentsMenuController.NATIVE_RECENTS_SENTINEL_PACKAGE, elapsedMs = 800L)
+        launcherForegroundPackage = "com.android.systemui"
+        every { CoverAccessibilityService.currentForegroundClassName() } returns "com.android.systemui.subscreen.SubHomeActivity"
+        launcherEventAgeMs = 2_000L
+
+        invoke("maybeResumeOverlayAfterAppLaunch", "poll")
+        invoke("maybeResumeOverlayAfterAppLaunch", "poll")
+
+        assertTrue(state.isOverlaySuppressedForAppLaunch)
+        assertEquals(SystemRecentsMenuController.NATIVE_RECENTS_SENTINEL_PACKAGE, state.launchSuppressedPackageName)
+    }
+
     private fun startSuppression(packageName: String, elapsedMs: Long = 1_000L) {
         state.markSuppressionStarted(
             packageName,
@@ -339,6 +426,12 @@ class ForegroundServiceSuppressionTest {
 
     private fun invoke(name: String, argument: String) {
         ForegroundService::class.java.getDeclaredMethod(name, String::class.java).apply {
+            isAccessible = true
+        }.invoke(service, argument)
+    }
+
+    private fun invoke(name: String, argument: Boolean) {
+        ForegroundService::class.java.getDeclaredMethod(name, Boolean::class.javaPrimitiveType).apply {
             isAccessible = true
         }.invoke(service, argument)
     }

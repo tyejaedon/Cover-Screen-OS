@@ -7,8 +7,13 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -280,23 +285,6 @@ fun ExpandedNowPlayingPanel(
     ) {
         if (mediaNotification == null) return@AnimatedVisibility
 
-        // Mirror active MediaSession transport capabilities so unsupported actions render disabled.
-        val media = mediaNotification.media
-        val isPlaying = media?.isPlaying == true
-        val canPlayPause = media?.canPlayPause == true
-        val canSkipPrevious = media?.canSkipPrevious == true
-        val canSkipNext = media?.canSkipNext == true
-        // Non-recycled album art used as blurred/scrimmed panel background; null falls back to dark surface.
-        val artworkBitmap = usableMediaArtwork(media?.artworkBitmap)
-
-        // Cached source app icon shown beside the "Open app" header button.
-        val sourceIcon =
-            rememberPackageIconBitmap(
-                mediaNotification.packageName
-            )
-        // Track title and artist/preview fallback displayed in the expanded player header.
-        val titleText = media?.title ?: mediaNotification.title
-        val subtitleText = media?.artist ?: mediaNotification.previewText.ifBlank { "Open app" }
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
@@ -306,46 +294,126 @@ fun ExpandedNowPlayingPanel(
                     onClick = onDismiss
                 )
         ) {
-            // Responsive player dimensions matched to the current cover window height.
-            val layoutSpec = expandedPlayerLayoutSpec(maxHeight)
-            val expandedShape = RoundedCornerShape(CoverOneUITokens.radiusHero)
-            Surface(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .fillMaxWidth(layoutSpec.panelWidthFraction)
-                    .fillMaxHeight(layoutSpec.panelHeightFraction)
-                    .oneUiElevatedPanel(shape = expandedShape)
-                    .clip(expandedShape)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {}
-                    ),
-                color = Color.Transparent,
-                shape = expandedShape
-            ) {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    Box(modifier = Modifier.fillMaxSize().testTag("media_artwork_background")) {
-                        MediaArtworkBackground(artworkBitmap)
-                    }
-                    MediaPlayerContent(
-                        mediaNotification = mediaNotification,
-                        media = media,
-                        sourceIcon = sourceIcon,
-                        titleText = titleText,
-                        subtitleText = subtitleText,
-                        layoutSpec = layoutSpec,
-                        isPlaying = isPlaying,
-                        canPlayPause = canPlayPause,
-                        canSkipPrevious = canSkipPrevious,
-                        canSkipNext = canSkipNext,
-                        onDismiss = onDismiss,
-                        onLaunchSourceApp = onLaunchSourceApp,
-                        onAction = onAction,
-                        onOpenNotification = onOpenNotification
-                    )
-                }
+            NowBarExpandedMediaCard(
+                mediaNotification = mediaNotification,
+                maxHeight = maxHeight,
+                onDismiss = onDismiss,
+                onLaunchSourceApp = onLaunchSourceApp,
+                onAction = onAction,
+                onOpenNotification = onOpenNotification,
+                modifier = Modifier.align(Alignment.Center)
+            )
+        }
+    }
+}
+
+/**
+ * Reusable expanded media player card shared between [ExpandedNowPlayingPanel] and
+ * the unified One UI 7 Now Bar modal.
+ */
+@Composable
+internal fun NowBarExpandedMediaCard(
+    mediaNotification: CoverNotificationModel,
+    maxHeight: Dp,
+    onDismiss: () -> Unit,
+    onLaunchSourceApp: (CoverNotificationModel) -> Unit,
+    onAction: (CoverNotificationModel, CoverMediaTransportAction) -> Unit,
+    onOpenNotification: (CoverNotificationModel) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val media = mediaNotification.media
+    val isPlaying = media?.isPlaying == true
+    val canPlayPause = media?.canPlayPause == true
+    val canSkipPrevious = media?.canSkipPrevious == true
+    val canSkipNext = media?.canSkipNext == true
+    val artworkBitmap = usableMediaArtwork(media?.artworkBitmap)
+    val sourceIcon = rememberPackageIconBitmap(mediaNotification.packageName)
+    val titleText = media?.title ?: mediaNotification.title
+    val subtitleText = media?.artist ?: mediaNotification.previewText.ifBlank { "Open app" }
+
+    val layoutSpec = expandedPlayerLayoutSpec(maxHeight)
+    val expandedShape = RoundedCornerShape(CoverOneUITokens.radiusHero)
+    Surface(
+        modifier = modifier
+            .fillMaxWidth(layoutSpec.panelWidthFraction)
+            .fillMaxHeight(layoutSpec.panelHeightFraction)
+            .oneUiElevatedPanel(shape = expandedShape)
+            .clip(expandedShape)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            ),
+        color = Color.Transparent,
+        shape = expandedShape
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            Box(modifier = Modifier.fillMaxSize().testTag("media_artwork_background")) {
+                MediaArtworkBackground(artworkBitmap)
             }
+            MediaPlayerContent(
+                mediaNotification = mediaNotification,
+                media = media,
+                sourceIcon = sourceIcon,
+                titleText = titleText,
+                subtitleText = subtitleText,
+                layoutSpec = layoutSpec,
+                isPlaying = isPlaying,
+                canPlayPause = canPlayPause,
+                canSkipPrevious = canSkipPrevious,
+                canSkipNext = canSkipNext,
+                onDismiss = onDismiss,
+                onLaunchSourceApp = onLaunchSourceApp,
+                onAction = onAction,
+                onOpenNotification = onOpenNotification
+            )
+        }
+    }
+}
+
+/**
+ * Compact 3-bar equalizer indicator rendered on the collapsed Now Bar pill during active playback.
+ */
+@Composable
+internal fun NowBarAudioWaveform(
+    isPlaying: Boolean,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    val transition = rememberInfiniteTransition(label = "nowBarWaveform")
+    val bar1 by transition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(420), RepeatMode.Reverse),
+        label = "bar1"
+    )
+    val bar2 by transition.animateFloat(
+        initialValue = 0.95f,
+        targetValue = 0.3f,
+        animationSpec = infiniteRepeatable(tween(340), RepeatMode.Reverse),
+        label = "bar2"
+    )
+    val bar3 by transition.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 0.9f,
+        animationSpec = infiniteRepeatable(tween(500), RepeatMode.Reverse),
+        label = "bar3"
+    )
+    val heights = if (isPlaying) listOf(bar1, bar2, bar3) else listOf(0.4f, 0.7f, 0.4f)
+
+    Row(
+        modifier = modifier.height(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        heights.forEach { fraction ->
+            Box(
+                modifier = Modifier
+                    .width(2.5.dp)
+                    .fillMaxHeight(fraction)
+                    .clip(RoundedCornerShape(percent = 50))
+                    .background(color)
+            )
         }
     }
 }

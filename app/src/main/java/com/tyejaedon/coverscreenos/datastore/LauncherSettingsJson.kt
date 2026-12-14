@@ -33,6 +33,8 @@ internal object LauncherSettingsJson {
         put("themePreference", settings.themePreference.name)
         put("accentColor", settings.accentColor.name)
         put("panelCornerRadiusDp", settings.panelCornerRadiusDp)
+        put("notificationGlassmorphismEnabled", settings.notificationGlassmorphismEnabled)
+        put("hideOngoingNotifications", settings.hideOngoingNotifications)
         put("dockSlotFourAllApps", settings.dockSlotFourAllApps)
         put("keyboardStrategy", settings.keyboardStrategy.name)
         put("keyboardModeByPackage", JSONObject(settings.keyboardModeByPackage.mapValues { it.value.name }))
@@ -152,6 +154,16 @@ internal object LauncherSettingsJson {
             themePreference = enumValue(json.getString("themePreference")),
             accentColor = if (json.has("accentColor")) enumValue(json.getString("accentColor")) else AccentColor.DEFAULT,
             panelCornerRadiusDp = radius,
+            notificationGlassmorphismEnabled = if (json.has("notificationGlassmorphismEnabled")) {
+                json.getBoolean("notificationGlassmorphismEnabled")
+            } else {
+                false
+            },
+            hideOngoingNotifications = if (json.has("hideOngoingNotifications")) {
+                json.getBoolean("hideOngoingNotifications")
+            } else {
+                true
+            },
             dockSlotFourAllApps = if (json.has("dockSlotFourAllApps")) json.getBoolean("dockSlotFourAllApps") else false,
             keyboardStrategy = enumValue(json.getString("keyboardStrategy")),
             keyboardModeByPackage = savedModes,

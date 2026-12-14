@@ -26,6 +26,7 @@ import com.tyejaedon.coverscreenos.helpers.CoverDisplayHelper
 import com.tyejaedon.coverscreenos.helpers.ForegroundServiceHelper
 import com.tyejaedon.coverscreenos.overlay.input.CoverInputAccessibilityService
 import com.tyejaedon.coverscreenos.repository.PackageManagerAppScannerRepository
+import com.tyejaedon.coverscreenos.notifications.AlarmPackageMatchers
 import com.tyejaedon.coverscreenos.notifications.CallPackageMatchers
 import com.tyejaedon.coverscreenos.notifications.CoverNotificationListenerService
 import com.tyejaedon.coverscreenos.ui.controllers.CoverAppLauncher
@@ -130,6 +131,15 @@ class ForegroundService : Service() {
         private const val INCOMING_CALL_SUPPRESSION_MAX_MS = 7_200_000L
         // Grace window after the last call signal to absorb brief screen transitions before reclaiming.
         private const val INCOMING_CALL_RECLAIM_BLOCK_GRACE_MS = 5_000L
+        // Thirty-minute failsafe ceiling on alarm-alert suppression.
+        private const val ALARM_SUPPRESSION_MAX_MS = 1_800_000L
+        // Grace window after the last alarm signal to absorb dismiss/snooze transitions before reclaiming.
+        private const val ALARM_RECLAIM_BLOCK_GRACE_MS = 3_000L
+        // Hold window after volume key press when no live SystemUI volume window inspection is available.
+        private const val VOLUME_CONTROL_HOLD_MS = 3_200L
+        // Hard safety ceiling for volume-control suppression.
+        private const val VOLUME_CONTROL_MAX_MS = 15_000L
+        private const val VOLUME_CONTROL_SENTINEL_PACKAGE = "com.android.systemui.volume"
         // Cooldown between identical reclaim requests so bursts of accessibility events don't spam retargets.
         private const val OVERLAY_RECLAIM_MIN_INTERVAL_MS = 80L
         private const val OVERLAY_RECLAIM_LOG_TAG = "CoverOverlayReclaim"
@@ -234,6 +244,40 @@ class ForegroundService : Service() {
         }
 
         /**
+         * Temporarily suppresses the overlay so the native SystemUI volume slider/panel
+         * appears and stays interactive on top of the cover screen.
+         */
+        fun requestVolumeControlPassthrough(fromWindowObservation: Boolean = false) {
+            activeServiceRef?.get()?.requestVolumeControlPassthroughInternal(fromWindowObservation)
+        }
+
+        /** Returns `true` while the overlay is currently suppressed for SystemUI volume controls. */
+        fun isVolumeControlSuppressed(): Boolean {
+            val service = activeServiceRef?.get() ?: return false
+            return service.isOverlaySuppressedForAppLaunch &&
+                service.suppressionReason == OverlaySuppressionReason.VOLUME_CONTROL
+        }
+
+        /**
+         * Suppresses the overlay for an active firing/ringing alarm or timer alert observed in
+         * [packageName] so native snooze/dismiss controls appear on top.
+         */
+        fun requestAlarmPassthrough(packageName: String) {
+            activeServiceRef?.get()?.requestAlarmPassthroughInternal(packageName)
+        }
+
+        /** Returns `true` while an active firing-alarm notification is reported by [CoverNotificationListenerService]. */
+        fun isAlarmNotificationActive(): Boolean =
+            activeServiceRef?.get()?.suppressionState?.alarmNotificationActive == true
+
+        /**
+         * Updates active firing-alarm notification state from [CoverNotificationListenerService].
+         */
+        fun updateAlarmNotificationState(isActive: Boolean, packageName: String?) {
+            activeServiceRef?.get()?.updateAlarmNotificationStateInternal(isActive, packageName)
+        }
+
+        /**
          * Hides the launcher while the system unlock prompt is open so the overlay
          * does not draw on top of it. The overlay comes back once the prompt closes.
          */
@@ -293,6 +337,7 @@ class ForegroundService : Service() {
             recentAppsTracker = recentAppsTracker,
             isOverlaySuppressedForAppLaunch = { isOverlaySuppressedForAppLaunch },
             launchSuppressedPackageName = { launchSuppressedPackageName },
+            isRecentsWindowVisible = { hasActiveNativeRecentsWindow() },
             suppressForNativeRecents = { pkg ->
                 suppressOverlayForReason(packageName = pkg, reason = OverlaySuppressionReason.APP_LAUNCH)
             },
@@ -313,10 +358,14 @@ class ForegroundService : Service() {
 
     // Mutable state holder for suppression session IDs, resume stability counts, reclaim cooldown, and call passthrough.
     private val suppressionState = OverlaySuppressionState()
-    // Policy governing incoming-call passthrough timeouts and reclaim blocking grace windows.
+    // Policy governing incoming-call, alarm-alert, and volume-control passthrough timeouts and grace windows.
     private val reclaimPolicy = OverlayReclaimPolicy(
         incomingCallSuppressionMaxMs = INCOMING_CALL_SUPPRESSION_MAX_MS,
-        incomingCallReclaimBlockGraceMs = INCOMING_CALL_RECLAIM_BLOCK_GRACE_MS
+        incomingCallReclaimBlockGraceMs = INCOMING_CALL_RECLAIM_BLOCK_GRACE_MS,
+        alarmSuppressionMaxMs = ALARM_SUPPRESSION_MAX_MS,
+        alarmReclaimBlockGraceMs = ALARM_RECLAIM_BLOCK_GRACE_MS,
+        volumeControlHoldMs = VOLUME_CONTROL_HOLD_MS,
+        volumeControlMaxMs = VOLUME_CONTROL_MAX_MS
     )
     // Policy classifying SystemUI/AOD flicker vs genuine returns to the native cover home screen.
     private val transientSignalPolicy = OverlayTransientSignalPolicy(
@@ -618,7 +667,10 @@ class ForegroundService : Service() {
             onRequestRecents = { requestCoverRecentsInternal() },
             onDismissRecentApp = { pkg -> recentAppsTracker.removeApp(pkg) },
             onClearAllRecentApps = { recentAppsTracker.clearAll() },
-            onSetRecentsSheetVisible = { visible -> recentAppsTracker.setRecentsSheetVisible(visible) }
+            onSetRecentsSheetVisible = { visible -> recentAppsTracker.setRecentsSheetVisible(visible) },
+            persistHideOngoingNotifications = { hide ->
+                launcherSettingsStore.setHideOngoingNotifications(hide)
+            }
         )
         launcherOverlayHost = host
         CoverAccessibilityService.attachLauncherHost(host)
@@ -693,9 +745,10 @@ class ForegroundService : Service() {
                 startFoldPostureObservation()
                 registerDisplayListenerIfNeeded()
 
-                // Rehydrate call suppression state after service restarts so active calls
+                // Rehydrate call and alarm suppression state after service restarts so active alerts
                 // do not depend on a future listener state-change callback.
                 CoverNotificationListenerService.replayCallNotificationStateToForegroundService()
+                CoverNotificationListenerService.replayAlarmNotificationStateToForegroundService()
 
                 scheduleRetarget(reason = "service_start")
             }
@@ -766,9 +819,15 @@ class ForegroundService : Service() {
             val nowElapsedMs = SystemClock.elapsedRealtime()
             val normalizedReason = reason.trim().ifEmpty { "external" }
 
-            if (shouldBlockReclaimForIncomingCall(nowElapsedMs)) {
+            if (shouldBlockReclaimForIncomingCall(nowElapsedMs) ||
+                shouldBlockReclaimForAlarm(nowElapsedMs) ||
+                (suppressionReason == OverlaySuppressionReason.VOLUME_CONTROL && shouldKeepOverlaySuppressedForVolume())
+            ) {
                 if (Log.isLoggable(OVERLAY_RECLAIM_LOG_TAG, Log.DEBUG)) {
-                    Log.d(OVERLAY_RECLAIM_LOG_TAG, "reclaim_blocked_for_incoming_call reason=$normalizedReason activeCallPackage=$incomingCallPassthroughPackage")
+                    Log.d(
+                        OVERLAY_RECLAIM_LOG_TAG,
+                        "reclaim_blocked reason=$normalizedReason suppressionReason=${suppressionReason.name} activeCallPackage=$incomingCallPassthroughPackage activeAlarmPackage=${suppressionState.alarmPassthroughPackage}"
+                    )
                 }
                 return@runOnMainThread
             }
@@ -851,6 +910,85 @@ class ForegroundService : Service() {
 
             if (isOverlaySuppressedForAppLaunch && suppressionReason == OverlaySuppressionReason.INCOMING_CALL) {
                 maybeResumeOverlayAfterAppLaunch(reason = "call_notification_ended")
+            }
+        }
+    }
+
+    /** Suppresses or extends overlay passthrough under [OverlaySuppressionReason.VOLUME_CONTROL]. */
+    private fun requestVolumeControlPassthroughInternal(fromWindowObservation: Boolean) {
+        runOnMainThread {
+            if (!overlayRequested || !hasRuntimePrerequisites() || isDeviceUnfolded()) return@runOnMainThread
+            if (isOverlaySuppressedForAppLaunch &&
+                (suppressionReason == OverlaySuppressionReason.INCOMING_CALL ||
+                    suppressionReason == OverlaySuppressionReason.ALARM_CLOCK ||
+                    suppressionReason == OverlaySuppressionReason.POSTURE_UNFOLDED)
+            ) {
+                return@runOnMainThread
+            }
+            reclaimPolicy.trackVolumeControlPassthrough(
+                state = suppressionState,
+                nowElapsedMs = SystemClock.elapsedRealtime(),
+                fromWindowObservation = fromWindowObservation
+            )
+            if (isOverlaySuppressedForAppLaunch && suppressionReason == OverlaySuppressionReason.VOLUME_CONTROL) {
+                return@runOnMainThread
+            }
+            suppressOverlayForReason(
+                packageName = VOLUME_CONTROL_SENTINEL_PACKAGE,
+                reason = OverlaySuppressionReason.VOLUME_CONTROL
+            )
+        }
+    }
+
+    /** Suppresses the launcher overlay under [OverlaySuppressionReason.ALARM_CLOCK] for [packageName]. */
+    private fun requestAlarmPassthroughInternal(packageName: String) {
+        runOnMainThread {
+            if (!overlayRequested || !hasRuntimePrerequisites() || isDeviceUnfolded()) return@runOnMainThread
+            if (isOverlaySuppressedForAppLaunch && suppressionReason == OverlaySuppressionReason.INCOMING_CALL) {
+                return@runOnMainThread
+            }
+            val normalizedPackageName = packageName.trim().ifEmpty { "alarm_clock" }
+            trackAlarmPassthrough(normalizedPackageName)
+
+            if (isOverlaySuppressedForAppLaunch && suppressionReason == OverlaySuppressionReason.ALARM_CLOCK) {
+                return@runOnMainThread
+            }
+
+            suppressOverlayForReason(packageName = normalizedPackageName, reason = OverlaySuppressionReason.ALARM_CLOCK)
+        }
+    }
+
+    /**
+     * Synchronizes notification-driven alarm state into [suppressionState], suppressing while a
+     * firing alarm/timer notification is active and prompting resume evaluation once dismissed.
+     */
+    private fun updateAlarmNotificationStateInternal(isActive: Boolean, packageName: String?) {
+        runOnMainThread {
+            val normalizedPackageName = packageName?.trim()?.takeUnless { it.isEmpty() }
+            val nowElapsedMs = SystemClock.elapsedRealtime()
+
+            suppressionState.alarmNotificationActive = isActive
+            suppressionState.alarmNotificationPackage = if (isActive) normalizedPackageName else null
+
+            if (isActive) {
+                if (!overlayRequested || !hasRuntimePrerequisites() || isDeviceUnfolded()) return@runOnMainThread
+                if (isOverlaySuppressedForAppLaunch && suppressionReason == OverlaySuppressionReason.INCOMING_CALL) {
+                    return@runOnMainThread
+                }
+                suppressionState.alarmNotificationLastSignalElapsedMs = nowElapsedMs
+                normalizedPackageName?.let { trackAlarmPassthrough(it) }
+
+                if (!isOverlaySuppressedForAppLaunch || suppressionReason != OverlaySuppressionReason.ALARM_CLOCK) {
+                    suppressOverlayForReason(
+                        packageName = normalizedPackageName ?: "alarm_clock_notification",
+                        reason = OverlaySuppressionReason.ALARM_CLOCK
+                    )
+                }
+                return@runOnMainThread
+            }
+
+            if (isOverlaySuppressedForAppLaunch && suppressionReason == OverlaySuppressionReason.ALARM_CLOCK) {
+                maybeResumeOverlayAfterAppLaunch(reason = "alarm_notification_ended")
             }
         }
     }
@@ -1263,6 +1401,8 @@ class ForegroundService : Service() {
         val maxSuppressionMs = when (suppressionReason) {
             OverlaySuppressionReason.APP_LAUNCH -> APP_LAUNCH_RESUME_MAX_SUPPRESSION_MS
             OverlaySuppressionReason.INCOMING_CALL -> INCOMING_CALL_SUPPRESSION_MAX_MS
+            OverlaySuppressionReason.VOLUME_CONTROL -> VOLUME_CONTROL_MAX_MS
+            OverlaySuppressionReason.ALARM_CLOCK -> ALARM_SUPPRESSION_MAX_MS
             OverlaySuppressionReason.POSTURE_UNFOLDED -> Long.MAX_VALUE
             OverlaySuppressionReason.NONE -> APP_LAUNCH_RESUME_MAX_SUPPRESSION_MS
         }
@@ -1295,6 +1435,36 @@ class ForegroundService : Service() {
             return
         }
 
+        if (suppressionReason == OverlaySuppressionReason.VOLUME_CONTROL) {
+            if (shouldKeepOverlaySuppressedForVolume()) {
+                logResumeDecision(
+                    reason = reason,
+                    decision = "hold_volume_control",
+                    detail = "windowObserved=${suppressionState.volumeControlWindowObserved}"
+                )
+                return
+            }
+            if (downgradeInterruptedAppSuppressionIfVisible(reason)) return
+            completeSuppressionAndRetargetOnce(reason = "volume_control_ended:$reason")
+            return
+        }
+
+        if (suppressionReason == OverlaySuppressionReason.ALARM_CLOCK) {
+            if (shouldKeepOverlaySuppressedForAlarm()) {
+                logResumeDecision(
+                    reason = reason,
+                    decision = "hold_alarm_clock",
+                    detail = "alarmPackage=${suppressionState.alarmPassthroughPackage} alarmNotificationActive=${suppressionState.alarmNotificationActive}"
+                )
+                return
+            }
+            if (downgradeInterruptedAppSuppressionIfVisible(reason)) return
+            if (!hasAnyLiveUserAppWindow()) {
+                completeSuppressionAndRetargetOnce(reason = "alarm_clock_ended:$reason")
+                return
+            }
+        }
+
         if (coverDisplayHelper.getDisplayLockStatus()) {
             logResumeDecision(reason = reason, decision = "resume_locked")
             completeSuppressionAndRetargetOnce(reason = "resume_after_app_launch_locked:$reason")
@@ -1303,35 +1473,10 @@ class ForegroundService : Service() {
 
         // If a mid-app incoming call finished while the pre-call user app is still open on the cover display,
         // downgrade back to APP_LAUNCH instead of reclaiming the launcher over the user's open app.
-        val interruptedAppPackage = suppressionState.priorAppLaunchPackageName
-        if (suppressionReason == OverlaySuppressionReason.INCOMING_CALL && interruptedAppPackage != null) {
-            val coverDisplayId = resolveCoverDisplayId()
-            val windowSnapshot = coverDisplayId?.let { displayId ->
-                CoverAccessibilityService.inspectDisplayWindowState(
-                    displayId = displayId,
-                    launchedPackage = interruptedAppPackage
-                )
-            }
-            val liveForeground = latestForegroundSignal()
-            val liveUserApp = when {
-                windowSnapshot?.hasLaunchedAppWindow == true -> interruptedAppPackage
-                windowSnapshot?.hasAnyUserAppWindowAboveHome == true -> windowSnapshot.activeUserAppPackage
-                liveForeground != null &&
-                    liveForeground.third <= APP_LAUNCH_RESUME_STALE_EVENT_MAX_MS &&
-                    CoverAccessibilityService.isUserForegroundApplicationPackage(
-                        packageName = liveForeground.first,
-                        className = liveForeground.second
-                    ) -> liveForeground.first
-                else -> null
-            }
-            if (liveUserApp != null && suppressionState.restorePriorAppLaunchSuppressionIfPresent(liveUserApp)) {
-                logResumeDecision(
-                    reason = reason,
-                    decision = "downgrade_call_to_app_launch",
-                    detail = "restoredPackage=$liveUserApp"
-                )
-                return
-            }
+        if (suppressionReason == OverlaySuppressionReason.INCOMING_CALL &&
+            downgradeInterruptedAppSuppressionIfVisible(reason)
+        ) {
+            return
         }
 
         val (foregroundPackage, foregroundClassName) = resolveForegroundPackageForResume()
@@ -1473,10 +1618,19 @@ class ForegroundService : Service() {
             )
             return null
         }
+        val isNativeRecentsSession = launchedPackage == SystemRecentsMenuController.NATIVE_RECENTS_SENTINEL_PACKAGE
+        if (isNativeRecentsSession && suppressedForMs < SystemRecentsMenuController.NATIVE_RECENTS_VERIFY_DELAY_MS) {
+            logResumeDecision(
+                reason = "resolve",
+                decision = "wait_native_recents_settle",
+                detail = "suppressedForMs=$suppressedForMs"
+            )
+            return null
+        }
         if (coverDisplayId != null &&
             launchedPackage != null &&
             suppressionReason == OverlaySuppressionReason.APP_LAUNCH &&
-            suppressedForMs >= TRANSIENT_EXIT_FAILSAFE_MIN_SUPPRESSION_MS
+            (isNativeRecentsSession || suppressedForMs >= TRANSIENT_EXIT_FAILSAFE_MIN_SUPPRESSION_MS)
         ) {
             val snapshot = CoverAccessibilityService.inspectDisplayWindowState(
                 displayId = coverDisplayId,
@@ -1507,6 +1661,14 @@ class ForegroundService : Service() {
                 logResumeDecision(reason = "resolve", decision = "no_foreground_package")
                 return null
             }
+        if (isNativeRecentsSession && eventAgeMs > suppressedForMs) {
+            logResumeDecision(
+                reason = "resolve",
+                decision = "ignore_pre_recents_foreground_signal",
+                detail = "foreground=$foregroundPackage eventAgeMs=$eventAgeMs suppressedForMs=$suppressedForMs"
+            )
+            return null
+        }
         if (eventAgeMs > APP_LAUNCH_RESUME_STALE_EVENT_MAX_MS) {
             if (isTransientSystemUiPackage(foregroundPackage, foregroundClassName) &&
                 isTransientForegroundSafeForResume(foregroundPackage, foregroundClassName)
@@ -1585,6 +1747,109 @@ class ForegroundService : Service() {
 
     private fun isIncomingCallPackage(packageName: String): Boolean = CallPackageMatchers.isIncomingCallPackage(packageName)
 
+    private fun isAlarmPackage(packageName: String): Boolean = AlarmPackageMatchers.isAlarmPackage(packageName)
+
+    private fun downgradeInterruptedAppSuppressionIfVisible(reason: String): Boolean {
+        val interruptedAppPackage = suppressionState.priorAppLaunchPackageName ?: return false
+        val coverDisplayId = resolveCoverDisplayId()
+        val windowSnapshot = coverDisplayId?.let { displayId ->
+            CoverAccessibilityService.inspectDisplayWindowState(
+                displayId = displayId,
+                launchedPackage = interruptedAppPackage
+            )
+        }
+        val liveForeground = latestForegroundSignal()
+        val liveUserApp = when {
+            windowSnapshot?.hasLaunchedAppWindow == true -> interruptedAppPackage
+            windowSnapshot?.hasAnyUserAppWindowAboveHome == true -> windowSnapshot.activeUserAppPackage
+            liveForeground != null &&
+                liveForeground.third <= APP_LAUNCH_RESUME_STALE_EVENT_MAX_MS &&
+                CoverAccessibilityService.isUserForegroundApplicationPackage(
+                    packageName = liveForeground.first,
+                    className = liveForeground.second
+                ) -> liveForeground.first
+            else -> null
+        }
+        if (liveUserApp != null && suppressionState.restorePriorAppLaunchSuppressionIfPresent(liveUserApp)) {
+            logResumeDecision(
+                reason = reason,
+                decision = "downgrade_interruption_to_app_launch",
+                detail = "restoredPackage=$liveUserApp"
+            )
+            return true
+        }
+        return false
+    }
+
+    private fun hasAnyLiveUserAppWindow(): Boolean {
+        val coverDisplayId = resolveCoverDisplayId() ?: return false
+        val snapshot = CoverAccessibilityService.inspectDisplayWindowState(
+            displayId = coverDisplayId,
+            launchedPackage = null
+        ) ?: return false
+        return snapshot.hasAnyUserAppWindowAboveHome
+    }
+
+    private fun hasActiveNativeRecentsWindow(): Boolean {
+        val latestClass = CoverAccessibilityService.currentForegroundClassName()
+        if (CoverHomeSurfaceMatcher.isRecentsSurfaceClassName(latestClass)) return true
+        return hasAnyLiveUserAppWindow()
+    }
+
+    private fun trackAlarmPassthrough(packageName: String) {
+        reclaimPolicy.trackAlarmPassthrough(
+            state = suppressionState,
+            packageName = packageName,
+            nowElapsedMs = SystemClock.elapsedRealtime()
+        )
+    }
+
+    private fun clearAlarmPassthrough(reason: String) {
+        reclaimPolicy.clearAlarmPassthrough(
+            state = suppressionState,
+            reason = reason,
+            onDebugLog = { message ->
+                if (Log.isLoggable(OVERLAY_RECLAIM_LOG_TAG, Log.DEBUG)) {
+                    Log.d(OVERLAY_RECLAIM_LOG_TAG, message)
+                }
+            }
+        )
+    }
+
+    private fun shouldKeepOverlaySuppressedForAlarm(): Boolean {
+        return reclaimPolicy.shouldKeepOverlaySuppressedForAlarm(
+            state = suppressionState,
+            nowElapsedMs = SystemClock.elapsedRealtime(),
+            resolveRawForegroundPackage = ::resolveRawForegroundPackageForCallGuard,
+            isAlarmAlertPackage = ::isAlarmPackage,
+            onClearPassthrough = ::clearAlarmPassthrough
+        )
+    }
+
+    private fun shouldBlockReclaimForAlarm(nowElapsedMs: Long): Boolean {
+        return reclaimPolicy.shouldBlockReclaimForAlarm(
+            state = suppressionState,
+            nowElapsedMs = nowElapsedMs,
+            resolveRawForegroundPackage = ::resolveRawForegroundPackageForCallGuard,
+            isAlarmAlertPackage = ::isAlarmPackage
+        )
+    }
+
+    private fun shouldKeepOverlaySuppressedForVolume(): Boolean {
+        val coverDisplayId = resolveCoverDisplayId()
+        val hasActiveVolumeWindow = coverDisplayId?.let { displayId ->
+            CoverAccessibilityService.inspectDisplayWindowState(
+                displayId = displayId,
+                launchedPackage = null
+            )?.hasActiveVolumeWindow
+        } == true
+        return reclaimPolicy.shouldKeepOverlaySuppressedForVolume(
+            state = suppressionState,
+            nowElapsedMs = SystemClock.elapsedRealtime(),
+            hasActiveVolumeWindow = hasActiveVolumeWindow
+        )
+    }
+
     private fun resolveRawForegroundPackageForCallGuard(): String? {
         val (foregroundPackage, _, eventAgeMs) = latestForegroundSignal() ?: return null
         if (eventAgeMs > APP_LAUNCH_RESUME_STALE_EVENT_MAX_MS) return null
@@ -1638,13 +1903,15 @@ class ForegroundService : Service() {
         suppressionState.resetResumeSignalStability()
     }
 
-    /** Cancels resume polling and resets suppression, transient signal, and call passthrough state. */
+    /** Cancels resume polling and resets suppression, transient signal, call, alarm, and volume passthrough state. */
     private fun clearAppLaunchSuppression() {
         suppressionResumePollerJob?.cancel()
         suppressionResumePollerJob = null
         suppressionState.clearSuppressionState()
         resetTransientForegroundTracking()
         clearIncomingCallPassthrough(reason = "suppression_cleared")
+        clearAlarmPassthrough(reason = "suppression_cleared")
+        reclaimPolicy.clearVolumeControlPassthrough(suppressionState)
     }
 
     private fun shouldResumeFromTransientForeground(packageName: String): Boolean {

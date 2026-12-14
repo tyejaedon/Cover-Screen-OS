@@ -15,6 +15,10 @@ internal enum class OverlaySuppressionReason {
     APP_LAUNCH,
     /** Suppressed so an incoming or ongoing call screen can receive interaction unimpeded. */
     INCOMING_CALL,
+    /** Suppressed briefly while the SystemUI volume slider/panel is active on the cover display. */
+    VOLUME_CONTROL,
+    /** Suppressed while an alarm or timer alert is actively firing/ringing on the cover display. */
+    ALARM_CLOCK,
     /** Suppressed because the foldable is half-folded or flat and the inner display is active. */
     POSTURE_UNFOLDED
 }

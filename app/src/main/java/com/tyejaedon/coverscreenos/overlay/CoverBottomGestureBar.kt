@@ -30,7 +30,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 // Touch target height of the bottom gesture strip; kept >= swipe-up threshold for reliable grabs.
-internal val BOTTOM_BAR_HEIGHT = 28.dp
+internal val BOTTOM_BAR_HEIGHT = 32.dp
 // Distance dragged upward inside the bottom strip before Home or Recents hold detection activates.
 private val BOTTOM_BAR_SWIPE_UP_THRESHOLD = 24.dp
 // Hysteresis ratio below which a held upward drag cancels its pending Recents promotion.

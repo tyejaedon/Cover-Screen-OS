@@ -157,4 +157,14 @@ class CoverHomeSurfaceMatcherTest {
         )
         assertTrue(CoverAccessibilityService.isUserForegroundApplicationPackage(samsungRecentsPkg, samsungRecentsCls))
     }
+
+    @Test
+    fun `volume control windows and expanded Samsung cover recents tokens are recognized`() {
+        assertTrue(CoverHomeSurfaceMatcher.isVolumeControlWindowClass("com.android.systemui.volume.VolumeDialogImpl"))
+        assertTrue(CoverHomeSurfaceMatcher.isVolumeControlWindowClass("SecVolumeDialog"))
+        assertFalse(CoverHomeSurfaceMatcher.isVolumeControlWindowClass("com.android.systemui.subscreen.SubHomeActivity"))
+
+        assertTrue(CoverHomeSurfaceMatcher.isRecentsSurfaceClassName("RecentsContainer"))
+        assertTrue(CoverHomeSurfaceMatcher.isRecentsSurfaceClassName("SubRecents"))
+    }
 }

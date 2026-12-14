@@ -30,6 +30,8 @@ class LauncherSettingsJsonTest {
             themePreference = ThemePreference.DARK,
             accentColor = AccentColor.ROSE,
             panelCornerRadiusDp = 28f,
+            notificationGlassmorphismEnabled = true,
+            hideOngoingNotifications = false,
             dockSlotFourAllApps = true,
             keyboardStrategy = KeyboardStrategy.SYSTEM_IME,
             keyboardModeByPackage = mapOf("com.example.one" to CoverKeyboardMode.QWERTY),
@@ -82,6 +84,8 @@ class LauncherSettingsJsonTest {
             .apply {
                 remove("accentColor")
                 remove("panelCornerRadiusDp")
+                remove("notificationGlassmorphismEnabled")
+                remove("hideOngoingNotifications")
                 remove("dockSlotFourAllApps")
                 remove("wallpaperCropX")
                 remove("wallpaperCropY")

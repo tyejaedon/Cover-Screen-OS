@@ -30,9 +30,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,14 +49,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tyejaedon.coverscreenos.models.AppModel
-import com.tyejaedon.coverscreenos.models.CoverMediaTransportAction
 import com.tyejaedon.coverscreenos.models.CoverNotificationModel
-import com.tyejaedon.coverscreenos.notifications.CoverNotificationListenerService
-import com.tyejaedon.coverscreenos.ui.CompactNowPlayingCard
 import com.tyejaedon.coverscreenos.ui.CoverSearchUiTestTags
-import com.tyejaedon.coverscreenos.ui.ExpandedNowPlayingPanel
 import com.tyejaedon.coverscreenos.ui.OneUiDockRow
-import com.tyejaedon.coverscreenos.ui.openMediaApplicationFromOverlay
 import com.tyejaedon.coverscreenos.ui.theme.CoverOSCallActiveColor
 import com.tyejaedon.coverscreenos.ui.theme.CoverOSTextStyles
 import com.tyejaedon.coverscreenos.ui.theme.coverScreenPadding
@@ -73,13 +66,13 @@ import java.util.Locale
  * Primary lockscreen and home page rendered at the center pager slot (`LOCK_PAGER_PAGE_INDEX`).
  *
  * Combines the top lock/battery status bar, highlighted notification badges, clock/date readout,
- * search/widget trigger button, compact media card, optional One UI dock row, and an expandable
- * modal [ExpandedNowPlayingPanel] routed to [CoverNotificationListenerService] media transport
- * controls.
+ * search/widget trigger button, the One UI 7 stacked Now Bar pill ([CoverNowBarPill]), and
+ * optional One UI dock row.
  */
 @Composable
 internal fun LockAndDockTile(
     notifications: List<CoverNotificationModel>,
+    nowBarActivities: List<NowBarActivity>,
     timeLabel: String,
     dateLabel: String,
     batteryStatus: BatteryStatusSnapshot?,
@@ -90,18 +83,15 @@ internal fun LockAndDockTile(
     dockSlotFourAllApps: Boolean,
     onOpenAllApps: () -> Unit,
     onNotificationOpen: (CoverNotificationModel) -> Unit,
+    onExpandNowBar: (String) -> Unit,
     onAppSelected: (AppModel) -> Unit,
     onOpenSearch: () -> Unit,
     onRequestUnlock: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
-    // Pick the most recent active media session to drive both the compact card and expanded panel.
-    val mediaNotification = remember(notifications) {
-        notifications.filter { it.isMediaNotification }.maxByOrNull { it.postTime }
+    val nowBarNotificationKeys = remember(nowBarActivities) {
+        nowBarActivities.mapNotNull { it.notification?.notificationKey }.toSet()
     }
-    // Reset expanded state whenever the active media session changes or disappears.
-    var showExpandedMedia by remember(mediaNotification?.notificationKey) { mutableStateOf(false) }
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(
@@ -152,6 +142,7 @@ internal fun LockAndDockTile(
                     ) {
                         LockTopNotificationHighlights(
                             notifications = notifications,
+                            excludedNotificationKeys = nowBarNotificationKeys,
                             onNotificationOpen = onNotificationOpen,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -188,11 +179,10 @@ internal fun LockAndDockTile(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                CompactNowPlayingCard(
-                    mediaNotification = mediaNotification,
-                    onOpenExpanded = { showExpandedMedia = true },
-                    onOpenMediaApp = { openMediaApplicationFromOverlay(context, notifications) },
-                    modifier = Modifier.fillMaxWidth(0.9f)
+                CoverNowBarPill(
+                    activities = nowBarActivities,
+                    onExpandActivity = onExpandNowBar,
+                    modifier = Modifier.fillMaxWidth(0.92f)
                 )
                 if (isDockVisible) {
                     OneUiDockRow(
@@ -204,28 +194,6 @@ internal fun LockAndDockTile(
                 }
             }
         }
-
-        ExpandedNowPlayingPanel(
-            mediaNotification = mediaNotification,
-            visible = showExpandedMedia,
-            onDismiss = { showExpandedMedia = false },
-            onLaunchSourceApp = { media ->
-                CoverNotificationListenerService.launchNotificationSourceApp(
-                    context,
-                    media.packageName
-                )
-            },
-            onAction = { media, action ->
-                CoverNotificationListenerService.performMediaTransportAction(
-                    media.notificationKey,
-                    action
-                )
-            },
-            onOpenNotification = { media ->
-                CoverNotificationListenerService.openNotificationFromOverlay(context, media)
-            },
-            modifier = Modifier.fillMaxSize()
-        )
     }
 }
 
@@ -341,12 +309,14 @@ private val LOCK_HIGHLIGHT_BANNED_PACKAGES = setOf(
  * newest standard notifications deduplicated by package name.
  */
 internal fun selectLockHighlightNotifications(
-    notifications: List<CoverNotificationModel>
+    notifications: List<CoverNotificationModel>,
+    excludedNotificationKeys: Set<String> = emptySet()
 ): List<CoverNotificationModel> {
-    // Strip media sessions (handled by CompactNowPlayingCard) and SystemUI noise notifications.
+    // Strip media sessions, Now Bar promoted alerts, and SystemUI noise notifications.
     val eligible = notifications.filterNot { model ->
         val pkg = model.packageName.trim().lowercase(Locale.ROOT)
         model.isMediaNotification ||
+            model.notificationKey in excludedNotificationKeys ||
             pkg in LOCK_HIGHLIGHT_BANNED_PACKAGES ||
             pkg.startsWith("com.android.systemui.") ||
             pkg.startsWith("com.samsung.systemui.")
@@ -372,12 +342,16 @@ internal fun selectLockHighlightNotifications(
 @Composable
 private fun LockTopNotificationHighlights(
     notifications: List<CoverNotificationModel>,
+    excludedNotificationKeys: Set<String>,
     onNotificationOpen: (CoverNotificationModel) -> Unit,
     modifier: Modifier = Modifier
 ) {
     // Remembered prioritized subset of notifications displayed as icon badges above the clock.
-    val highlightNotifications = remember(notifications) {
-        selectLockHighlightNotifications(notifications)
+    val highlightNotifications = remember(notifications, excludedNotificationKeys) {
+        selectLockHighlightNotifications(
+            notifications = notifications,
+            excludedNotificationKeys = excludedNotificationKeys
+        )
     }
     if (highlightNotifications.isEmpty()) return
 

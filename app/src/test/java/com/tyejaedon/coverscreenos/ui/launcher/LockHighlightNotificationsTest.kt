@@ -45,4 +45,19 @@ class LockHighlightNotificationsTest {
             result.map { it.notificationKey }
         )
     }
+
+    @Test
+    fun `excludes notification keys already surfaced in now bar`() {
+        val input = listOf(
+            notification("ongoing_nowbar", "com.sec.android.app.clockpackage", postTime = 700L, isOngoing = true),
+            notification("normal_1", "com.whatsapp", postTime = 300L, isOngoing = false)
+        )
+
+        val result = selectLockHighlightNotifications(
+            notifications = input,
+            excludedNotificationKeys = setOf("ongoing_nowbar")
+        )
+
+        assertEquals(listOf("normal_1"), result.map { it.notificationKey })
+    }
 }
