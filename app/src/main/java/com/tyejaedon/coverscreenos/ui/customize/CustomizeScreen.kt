@@ -474,7 +474,25 @@ internal fun CustomizeScreen(
                             onKeyboardOneHandedAnchorChanged = { anchor ->
                                 runAction { store.setKeyboardOneHandedAnchor(anchor) }
                             },
-                            refreshNonce = keyboardRefreshNonce
+                            refreshNonce = keyboardRefreshNonce,
+                            onRecentsModeChanged = { mode ->
+                                runAction { store.setRecentsMode(mode) }
+                            },
+                            onBottomBarHeightPresetChanged = { preset ->
+                                runAction { store.setBottomBarHeightPreset(preset) }
+                            },
+                            onBottomBarPillVisibleChanged = { visible ->
+                                runAction { store.setBottomBarPillVisible(visible) }
+                            },
+                            onBottomBarSwipeLeftActionChanged = { action ->
+                                runAction { store.setBottomBarSwipeLeftAction(action) }
+                            },
+                            onBottomBarSwipeRightActionChanged = { action ->
+                                runAction { store.setBottomBarSwipeRightAction(action) }
+                            },
+                            onSystemHapticsEnabledChanged = { enabled ->
+                                runAction { store.setSystemHapticsEnabled(enabled) }
+                            }
                         )
                     }
                 }

@@ -39,6 +39,7 @@ class MainActivity : ComponentActivity() {
             CoverOSTheme(
                 themePreference = settings.themePreference,
                 accentColor = settings.accentColor,
+                dynamicColorEnabled = settings.dynamicColorEnabled,
                 panelCornerRadiusDp = settings.panelCornerRadiusDp
             ) {
                 AppShell(modifier = Modifier.fillMaxSize())

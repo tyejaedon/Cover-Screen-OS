@@ -3,11 +3,15 @@ package com.tyejaedon.coverscreenos.ui.theme
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.tyejaedon.coverscreenos.datastore.AccentColor
 import com.tyejaedon.coverscreenos.datastore.DEFAULT_PANEL_CORNER_RADIUS_DP
@@ -110,12 +114,16 @@ internal fun coverAccentScheme(accent: AccentColor, dark: Boolean): androidx.com
     if (accent == AccentColor.DEFAULT) return base
     // Four coordinated colors for the chosen accent: main color, soft card fill, and their two readable text colors.
     val (primary, container, onPrimary, onContainer) = when (accent) {
+        AccentColor.ONE_UI_BLUE -> if (dark) listOf(Color(0xFF0381FE), Color(0xFF0A3463), Color.White, Color(0xFFD6E9FF))
+            else listOf(Color(0xFF0072E5), Color(0xFFD6E9FF), Color.White, Color(0xFF002957))
         AccentColor.MINT -> if (dark) listOf(CoverOSSecondary, CoverOSSecondaryContainer, CoverOSOnSecondary, Color(0xFFCBFFEA))
             else listOf(CoverOSLightSecondary, CoverOSLightSecondaryContainer, CoverOSLightOnSecondary, CoverOSLightOnSecondaryContainer)
         AccentColor.AMBER -> if (dark) listOf(CoverOSTertiary, CoverOSTertiaryContainer, CoverOSOnTertiary, Color(0xFFFFE1B9))
             else listOf(CoverOSLightTertiary, CoverOSLightTertiaryContainer, CoverOSLightOnTertiary, CoverOSLightOnTertiaryContainer)
         AccentColor.ROSE -> if (dark) listOf(Color(0xFFFFA8C5), Color(0xFF54253A), Color(0xFF3A1024), Color(0xFFFFD9E6))
             else listOf(Color(0xFFAD365F), Color(0xFFFFD9E6), Color.White, Color(0xFF481327))
+        AccentColor.LAVENDER -> if (dark) listOf(Color(0xFFC59BFF), Color(0xFF3A235C), Color(0xFF230E42), Color(0xFFECDCFF))
+            else listOf(Color(0xFF7442C8), Color(0xFFECDCFF), Color.White, Color(0xFF2A0F59))
         AccentColor.DEFAULT -> error("Default accent is handled above")
     }
     return base.copy(
@@ -135,6 +143,7 @@ internal fun coverAccentScheme(accent: AccentColor, dark: Boolean): androidx.com
 fun CoverOSTheme(
     themePreference: ThemePreference = ThemePreference.SYSTEM,
     accentColor: AccentColor = AccentColor.DEFAULT,
+    dynamicColorEnabled: Boolean = false,
     panelCornerRadiusDp: Float = DEFAULT_PANEL_CORNER_RADIUS_DP,
     content: @Composable () -> Unit
 ) {
@@ -145,12 +154,33 @@ fun CoverOSTheme(
         ThemePreference.DARK -> true
     }
 
-    // Complete Material 3 color scheme with any custom user accent baked in.
-    val scheme = coverAccentScheme(accentColor, useDarkTheme)
+    val context = LocalContext.current
+    val baseScheme = coverAccentScheme(accentColor, useDarkTheme)
+    val dynamicScheme = if (dynamicColorEnabled) {
+        runCatching {
+            if (useDarkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        }.getOrNull()
+    } else {
+        null
+    }
+    // Preserve One UI pure-black / cool-gray surfaces while adopting Samsung Color Palette accent tokens.
+    val scheme = if (dynamicScheme != null) {
+        val dynPrimary = dynamicScheme.primary
+        val dynOnPrimary = if (dynPrimary.luminance() > 0.55f) Color.Black else Color.White
+        baseScheme.copy(
+            primary = dynPrimary,
+            onPrimary = dynOnPrimary,
+            primaryContainer = dynamicScheme.primaryContainer,
+            onPrimaryContainer = dynamicScheme.onPrimaryContainer
+        )
+    } else {
+        baseScheme
+    }
+    val isAccentCustomized = dynamicScheme != null || accentColor != AccentColor.DEFAULT
     // Baseline One UI surface/text palette matching the dark or light choice.
     val oneUiBaseColors = if (useDarkTheme) OneUIDarkColors else OneUILightColors
-    // Updated One UI palette carrying the custom accent color so One UI widgets stay visually unified with MaterialTheme.
-    val effectiveOneUiColors = if (accentColor != AccentColor.DEFAULT) {
+    // Updated One UI palette carrying the custom or dynamic accent color so One UI widgets stay visually unified.
+    val effectiveOneUiColors = if (isAccentCustomized) {
         oneUiBaseColors.copy(accent = scheme.primary)
     } else {
         oneUiBaseColors
@@ -163,11 +193,11 @@ fun CoverOSTheme(
         LocalOneUIShapes provides OneUIShapes(),
         LocalOneUITypography provides OneUITypography(),
         LocalCoverPanelCornerRadius provides normalizePanelCornerRadius(panelCornerRadiusDp).dp,
-        LocalCoverOverlayAccent provides if (accentColor == AccentColor.DEFAULT) CoverOSPrimary else scheme.primary,
-        LocalCoverOverlayOnAccent provides if (accentColor == AccentColor.DEFAULT) Color.Black else scheme.onPrimary,
+        LocalCoverOverlayAccent provides if (!isAccentCustomized) CoverOSPrimary else scheme.primary,
+        LocalCoverOverlayOnAccent provides if (!isAccentCustomized) Color.Black else scheme.onPrimary,
         LocalCoverOverlayPanelBorder provides
-            if (accentColor == AccentColor.DEFAULT) null else scheme.primary.copy(alpha = 0.45f),
-        LocalCoverAccentIsCustomized provides (accentColor != AccentColor.DEFAULT)
+            if (!isAccentCustomized) null else scheme.primary.copy(alpha = 0.45f),
+        LocalCoverAccentIsCustomized provides isAccentCustomized
     ) {
         MaterialTheme(
             colorScheme = scheme,

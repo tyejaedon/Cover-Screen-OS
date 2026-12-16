@@ -24,6 +24,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.NonCancellable
@@ -103,9 +104,91 @@ enum class ThemePreference {
 /** Accent color palette applied across Cover-Screen-OS UI surfaces and controls. */
 enum class AccentColor {
 	DEFAULT,
+	ONE_UI_BLUE,
 	MINT,
 	AMBER,
-	ROSE
+	ROSE,
+	LAVENDER
+}
+
+/** Clock visual layout preset on the cover lock/home page. */
+enum class CoverClockStyle(val label: String) {
+	COMPACT_LEFT("Compact"),
+	CENTERED_HERO("Centered"),
+	STACKED_ONE_UI("Stacked One UI");
+
+	companion object {
+		fun fromStorageValue(value: String?): CoverClockStyle =
+			entries.firstOrNull { it.name == value } ?: COMPACT_LEFT
+	}
+}
+
+/** Time formatting override for the cover clock. */
+enum class CoverClockFormat(val label: String) {
+	SYSTEM("System"),
+	TWELVE_HOUR("12-hour"),
+	TWENTY_FOUR_HOUR("24-hour");
+
+	companion object {
+		fun fromStorageValue(value: String?): CoverClockFormat =
+			entries.firstOrNull { it.name == value } ?: SYSTEM
+	}
+}
+
+/** App drawer grid layout density per cover page. */
+enum class CoverGridDensity(val columns: Int, val rows: Int, val label: String) {
+	GRID_3X3(columns = 3, rows = 3, label = "3×3 Large"),
+	GRID_4X3(columns = 4, rows = 3, label = "4×3 Standard"),
+	GRID_4X4(columns = 4, rows = 4, label = "4×4 Dense");
+
+	val appsPerPage: Int get() = columns * rows
+
+	companion object {
+		fun fromStorageValue(value: String?): CoverGridDensity =
+			entries.firstOrNull { it.name == value } ?: GRID_4X3
+	}
+}
+
+/** Recents overview dispatch strategy on the cover screen. */
+enum class CoverRecentsMode(val label: String) {
+	/** Try native Android/One UI Recents first; automatically fall back to Cover Recents if ignored by firmware. */
+	AUTO_FALLBACK("Auto"),
+	/** Always open the instant One UI 8 Cover Recents Task Switcher carousel. */
+	COVER_OVERVIEW("Cover Switcher"),
+	/** Dispatch native system Recents (`GLOBAL_ACTION_RECENTS`) only. */
+	SYSTEM_ONLY("System Only");
+
+	companion object {
+		fun fromStorageValue(value: String?): CoverRecentsMode =
+			entries.firstOrNull { it.name == value } ?: AUTO_FALLBACK
+	}
+}
+
+/** Touch zone height preset for the cover bottom navigation gesture bar. */
+enum class BottomBarHeightPreset(val heightDp: Int, val label: String) {
+	COMPACT(heightDp = 24, label = "Compact"),
+	STANDARD(heightDp = 32, label = "Standard"),
+	TALL(heightDp = 42, label = "Tall");
+
+	companion object {
+		fun fromStorageValue(value: String?): BottomBarHeightPreset =
+			entries.firstOrNull { it.name == value } ?: STANDARD
+	}
+}
+
+/** Configurable horizontal swipe action along the bottom navigation gesture bar. */
+enum class BottomBarSwipeAction(val label: String) {
+	BACK("Back"),
+	RECENTS("Recents"),
+	QUICK_SWITCH_LAST_APP("Last App"),
+	NOTIFICATIONS("Shade"),
+	SCREENSHOT("Screenshot"),
+	HOME("Home");
+
+	companion object {
+		fun fromStorageValue(value: String?, fallback: BottomBarSwipeAction): BottomBarSwipeAction =
+			entries.firstOrNull { it.name == value } ?: fallback
+	}
 }
 
 /** User-facing haptic feedback intensity for the cover keyboard surfaces. */
@@ -232,6 +315,19 @@ private object LauncherPreferencesKeys {
 	val preferredLaunchTransport = stringPreferencesKey("preferred_launch_transport")
 	// Per-app cover display profile JSON (custom DPI + multiple-task preference).
 	val perAppCoverProfiles = stringPreferencesKey("per_app_cover_profiles")
+	// One UI 8 dynamic palette, clock, app grid, privacy, recents, gesture bar, and system haptics.
+	val dynamicColorEnabled = booleanPreferencesKey("dynamic_color_enabled")
+	val clockStyle = stringPreferencesKey("cover_clock_style")
+	val clockFormat = stringPreferencesKey("cover_clock_format")
+	val appGridDensity = stringPreferencesKey("cover_app_grid_density")
+	val showAppLabels = booleanPreferencesKey("cover_show_app_labels")
+	val redactNotificationsOnLockscreen = booleanPreferencesKey("redact_notifications_on_lockscreen")
+	val recentsMode = stringPreferencesKey("cover_recents_mode")
+	val bottomBarHeightPreset = stringPreferencesKey("bottom_bar_height_preset")
+	val bottomBarPillVisible = booleanPreferencesKey("bottom_bar_pill_visible")
+	val bottomBarSwipeLeftAction = stringPreferencesKey("bottom_bar_swipe_left_action")
+	val bottomBarSwipeRightAction = stringPreferencesKey("bottom_bar_swipe_right_action")
+	val systemHapticsEnabled = booleanPreferencesKey("system_haptics_enabled")
 	// Individual DataStore keys (`dock_slot_0`..`dock_slot_3`) storing pinned dock package names.
 	val dockSlots: List<Preferences.Key<String>> = List(COVER_DOCK_SLOT_COUNT) { slot ->
 		stringPreferencesKey("dock_slot_$slot")
@@ -289,7 +385,26 @@ data class LauncherSettings(
 	// Preferred cover launch backend tier for bypassing MultiStar / One UI limits.
 	val preferredLaunchTransport: PreferredLaunchTransport = PreferredLaunchTransport.AUTO,
 	// Optional per-app DPI and task-stack overrides on the cover display.
-	val perAppCoverProfiles: Map<String, CoverAppProfile> = emptyMap()
+	val perAppCoverProfiles: Map<String, CoverAppProfile> = emptyMap(),
+	// Samsung Color Palette / Material You dynamic wallpaper accent override.
+	val dynamicColorEnabled: Boolean = false,
+	// Cover lock-page clock typography layout and 12h/24h formatting preference.
+	val clockStyle: CoverClockStyle = CoverClockStyle.COMPACT_LEFT,
+	val clockFormat: CoverClockFormat = CoverClockFormat.SYSTEM,
+	// App grid density (3x3, 4x3, 4x4) and icon label visibility.
+	val appGridDensity: CoverGridDensity = CoverGridDensity.GRID_4X3,
+	val showAppLabels: Boolean = true,
+	// Hide notification message previews while the device is locked.
+	val redactNotificationsOnLockscreen: Boolean = false,
+	// Cover Recents overview mode (Auto fallback, Cover Switcher, or System Only).
+	val recentsMode: CoverRecentsMode = CoverRecentsMode.AUTO_FALLBACK,
+	// Bottom navigation gesture strip touch height, visual pill handle, and horizontal swipe bindings.
+	val bottomBarHeightPreset: BottomBarHeightPreset = BottomBarHeightPreset.STANDARD,
+	val bottomBarPillVisible: Boolean = true,
+	val bottomBarSwipeLeftAction: BottomBarSwipeAction = BottomBarSwipeAction.BACK,
+	val bottomBarSwipeRightAction: BottomBarSwipeAction = BottomBarSwipeAction.RECENTS,
+	// Crisp One UI hardware haptic feedback across cover gestures, sliders, notifications, and recents.
+	val systemHapticsEnabled: Boolean = true
 ) {
 	/** Resolves the effective [CoverAppKeyboardStrategy] for [packageName], falling back to [defaultCoverAppKeyboardStrategy]. */
 	fun resolveCoverAppKeyboardStrategy(packageName: String): CoverAppKeyboardStrategy =
@@ -447,6 +562,7 @@ class LauncherSettingsStore(
 			emit(emptyPreferences())
 		}
 		.map(::mapStoredPreferences)
+		.flowOn(ioDispatcher)
 
 	/**
 	 * Maps raw DataStore [Preferences] into a sanitized [LauncherSettings] domain model,
@@ -538,7 +654,28 @@ class LauncherSettingsStore(
 					),
 					perAppCoverProfiles = decodePerAppCoverProfiles(
 						preferences[LauncherPreferencesKeys.perAppCoverProfiles]
-					)
+					),
+					dynamicColorEnabled = preferences[LauncherPreferencesKeys.dynamicColorEnabled] ?: false,
+					clockStyle = CoverClockStyle.fromStorageValue(preferences[LauncherPreferencesKeys.clockStyle]),
+					clockFormat = CoverClockFormat.fromStorageValue(preferences[LauncherPreferencesKeys.clockFormat]),
+					appGridDensity = CoverGridDensity.fromStorageValue(preferences[LauncherPreferencesKeys.appGridDensity]),
+					showAppLabels = preferences[LauncherPreferencesKeys.showAppLabels] ?: true,
+					redactNotificationsOnLockscreen =
+						preferences[LauncherPreferencesKeys.redactNotificationsOnLockscreen] ?: false,
+					recentsMode = CoverRecentsMode.fromStorageValue(preferences[LauncherPreferencesKeys.recentsMode]),
+					bottomBarHeightPreset = BottomBarHeightPreset.fromStorageValue(
+						preferences[LauncherPreferencesKeys.bottomBarHeightPreset]
+					),
+					bottomBarPillVisible = preferences[LauncherPreferencesKeys.bottomBarPillVisible] ?: true,
+					bottomBarSwipeLeftAction = BottomBarSwipeAction.fromStorageValue(
+						preferences[LauncherPreferencesKeys.bottomBarSwipeLeftAction],
+						fallback = BottomBarSwipeAction.BACK
+					),
+					bottomBarSwipeRightAction = BottomBarSwipeAction.fromStorageValue(
+						preferences[LauncherPreferencesKeys.bottomBarSwipeRightAction],
+						fallback = BottomBarSwipeAction.RECENTS
+					),
+					systemHapticsEnabled = preferences[LauncherPreferencesKeys.systemHapticsEnabled] ?: true
 				)
 		}.getOrElse { error ->
 			Log.w(SETTINGS_STORE_LOG_TAG, "Failed to map settings. Falling back to defaults.", error)
@@ -727,6 +864,21 @@ class LauncherSettingsStore(
 						settings.preferredLaunchTransport.name
 					preferences[LauncherPreferencesKeys.perAppCoverProfiles] =
 						encodePerAppCoverProfiles(settings.perAppCoverProfiles)
+					preferences[LauncherPreferencesKeys.dynamicColorEnabled] = settings.dynamicColorEnabled
+					preferences[LauncherPreferencesKeys.clockStyle] = settings.clockStyle.name
+					preferences[LauncherPreferencesKeys.clockFormat] = settings.clockFormat.name
+					preferences[LauncherPreferencesKeys.appGridDensity] = settings.appGridDensity.name
+					preferences[LauncherPreferencesKeys.showAppLabels] = settings.showAppLabels
+					preferences[LauncherPreferencesKeys.redactNotificationsOnLockscreen] =
+						settings.redactNotificationsOnLockscreen
+					preferences[LauncherPreferencesKeys.recentsMode] = settings.recentsMode.name
+					preferences[LauncherPreferencesKeys.bottomBarHeightPreset] = settings.bottomBarHeightPreset.name
+					preferences[LauncherPreferencesKeys.bottomBarPillVisible] = settings.bottomBarPillVisible
+					preferences[LauncherPreferencesKeys.bottomBarSwipeLeftAction] =
+						settings.bottomBarSwipeLeftAction.name
+					preferences[LauncherPreferencesKeys.bottomBarSwipeRightAction] =
+						settings.bottomBarSwipeRightAction.name
+					preferences[LauncherPreferencesKeys.systemHapticsEnabled] = settings.systemHapticsEnabled
 					if (restoreKeyboardModes) {
 						preferences[LauncherPreferencesKeys.keyboardModeByPackage] =
 							JSONObject(settings.keyboardModeByPackage.mapValues { it.value.name }).toString()
@@ -856,6 +1008,114 @@ class LauncherSettingsStore(
 		withContext(ioDispatcher) {
 			appContext.coverLauncherSettingsDataStore.edit {
 				it[LauncherPreferencesKeys.hideOngoingNotifications] = hide
+			}
+		}
+	}
+
+	/** Enables or disables Samsung Color Palette / Material You dynamic wallpaper accent extraction. */
+	suspend fun setDynamicColorEnabled(enabled: Boolean) {
+		withContext(ioDispatcher) {
+			appContext.coverLauncherSettingsDataStore.edit {
+				it[LauncherPreferencesKeys.dynamicColorEnabled] = enabled
+			}
+		}
+	}
+
+	/** Updates the cover lock-page clock typography preset ([CoverClockStyle]). */
+	suspend fun setClockStyle(style: CoverClockStyle) {
+		withContext(ioDispatcher) {
+			appContext.coverLauncherSettingsDataStore.edit {
+				it[LauncherPreferencesKeys.clockStyle] = style.name
+			}
+		}
+	}
+
+	/** Updates the cover clock 12-hour / 24-hour display format ([CoverClockFormat]). */
+	suspend fun setClockFormat(format: CoverClockFormat) {
+		withContext(ioDispatcher) {
+			appContext.coverLauncherSettingsDataStore.edit {
+				it[LauncherPreferencesKeys.clockFormat] = format.name
+			}
+		}
+	}
+
+	/** Updates the cover app grid density ([CoverGridDensity]: 3x3, 4x3, or 4x4). */
+	suspend fun setAppGridDensity(density: CoverGridDensity) {
+		withContext(ioDispatcher) {
+			appContext.coverLauncherSettingsDataStore.edit {
+				it[LauncherPreferencesKeys.appGridDensity] = density.name
+			}
+		}
+	}
+
+	/** Shows or hides app title labels underneath cover grid icons. */
+	suspend fun setShowAppLabels(show: Boolean) {
+		withContext(ioDispatcher) {
+			appContext.coverLauncherSettingsDataStore.edit {
+				it[LauncherPreferencesKeys.showAppLabels] = show
+			}
+		}
+	}
+
+	/** Enables or disables lockscreen notification content redaction when folded & locked. */
+	suspend fun setRedactNotificationsOnLockscreen(redact: Boolean) {
+		withContext(ioDispatcher) {
+			appContext.coverLauncherSettingsDataStore.edit {
+				it[LauncherPreferencesKeys.redactNotificationsOnLockscreen] = redact
+			}
+		}
+	}
+
+	/** Updates the cover Recents switcher dispatch mode ([CoverRecentsMode]). */
+	suspend fun setRecentsMode(mode: CoverRecentsMode) {
+		withContext(ioDispatcher) {
+			appContext.coverLauncherSettingsDataStore.edit {
+				it[LauncherPreferencesKeys.recentsMode] = mode.name
+			}
+		}
+	}
+
+	/** Updates the touch-zone height preset for the bottom navigation gesture bar. */
+	suspend fun setBottomBarHeightPreset(preset: BottomBarHeightPreset) {
+		withContext(ioDispatcher) {
+			appContext.coverLauncherSettingsDataStore.edit {
+				it[LauncherPreferencesKeys.bottomBarHeightPreset] = preset.name
+			}
+		}
+	}
+
+	/** Shows or hides the visual handle pill inside the bottom navigation gesture strip. */
+	suspend fun setBottomBarPillVisible(visible: Boolean) {
+		withContext(ioDispatcher) {
+			appContext.coverLauncherSettingsDataStore.edit {
+				it[LauncherPreferencesKeys.bottomBarPillVisible] = visible
+			}
+		}
+	}
+
+	/** Configures the action triggered by swiping left along the bottom gesture bar. */
+	suspend fun setBottomBarSwipeLeftAction(action: BottomBarSwipeAction) {
+		withContext(ioDispatcher) {
+			appContext.coverLauncherSettingsDataStore.edit {
+				it[LauncherPreferencesKeys.bottomBarSwipeLeftAction] = action.name
+			}
+		}
+	}
+
+	/** Configures the action triggered by swiping right along the bottom gesture bar. */
+	suspend fun setBottomBarSwipeRightAction(action: BottomBarSwipeAction) {
+		withContext(ioDispatcher) {
+			appContext.coverLauncherSettingsDataStore.edit {
+				it[LauncherPreferencesKeys.bottomBarSwipeRightAction] = action.name
+			}
+		}
+	}
+
+	/** Enables or disables crisp One UI hardware haptic feedback across cover gestures and panels. */
+	suspend fun setSystemHapticsEnabled(enabled: Boolean) {
+		withContext(ioDispatcher) {
+			appContext.coverLauncherSettingsDataStore.edit {
+				it[LauncherPreferencesKeys.systemHapticsEnabled] = enabled
 			}
 		}
 	}
@@ -1523,19 +1783,25 @@ class LauncherSettingsStore(
 		}
 	}
 
-	/** Resets theme mode, accent color, panel corner radius, and glassmorphism back to defaults. */
+	/** Resets theme mode, accent color, panel corner radius, and appearance customizations back to defaults. */
 	suspend fun resetAppearanceCustomization() {
 		withContext(ioDispatcher) {
 			appContext.coverLauncherSettingsDataStore.edit { preferences ->
 				preferences.remove(LauncherPreferencesKeys.themePreference)
 				preferences.remove(LauncherPreferencesKeys.accentColor)
+				preferences.remove(LauncherPreferencesKeys.dynamicColorEnabled)
 				preferences.remove(LauncherPreferencesKeys.panelCornerRadiusDp)
 				preferences.remove(LauncherPreferencesKeys.notificationGlassmorphismEnabled)
+				preferences.remove(LauncherPreferencesKeys.clockStyle)
+				preferences.remove(LauncherPreferencesKeys.clockFormat)
+				preferences.remove(LauncherPreferencesKeys.appGridDensity)
+				preferences.remove(LauncherPreferencesKeys.showAppLabels)
+				preferences.remove(LauncherPreferencesKeys.redactNotificationsOnLockscreen)
 			}
 		}
 	}
 
-	/** Resets keyboard input strategy to [DEFAULT_KEYBOARD_STRATEGY] and clears per-package mode and strategy memory. */
+	/** Resets keyboard input strategy, gesture bar customization, and per-package mode memory back to defaults. */
 	suspend fun resetInputCustomization() {
 		withContext(ioDispatcher) {
 			appContext.coverLauncherSettingsDataStore.edit { preferences ->
@@ -1543,6 +1809,12 @@ class LauncherSettingsStore(
 				preferences.remove(LauncherPreferencesKeys.keyboardModeByPackage)
 				preferences.remove(LauncherPreferencesKeys.defaultCoverAppKeyboardStrategy)
 				preferences.remove(LauncherPreferencesKeys.coverKeyboardStrategyByPackage)
+				preferences.remove(LauncherPreferencesKeys.recentsMode)
+				preferences.remove(LauncherPreferencesKeys.bottomBarHeightPreset)
+				preferences.remove(LauncherPreferencesKeys.bottomBarPillVisible)
+				preferences.remove(LauncherPreferencesKeys.bottomBarSwipeLeftAction)
+				preferences.remove(LauncherPreferencesKeys.bottomBarSwipeRightAction)
+				preferences.remove(LauncherPreferencesKeys.systemHapticsEnabled)
 			}
 		}
 	}
