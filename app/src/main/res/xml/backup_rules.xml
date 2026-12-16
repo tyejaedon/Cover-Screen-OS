@@ -6,8 +6,7 @@
    See https://developer.android.com/about/versions/12/backup-restore
 -->
 <full-backup-content>
-    <!--
-   <include domain="sharedpref" path="."/>
-   <exclude domain="sharedpref" path="device.xml"/>
--->
+    <exclude domain="file" path="adb_vault" />
+    <exclude domain="file" path="cover_wallpaper" />
+    <exclude domain="file" path="datastore/cover_launcher_settings.preferences_pb" />
 </full-backup-content>

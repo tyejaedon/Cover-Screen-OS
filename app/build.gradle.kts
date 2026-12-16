@@ -99,6 +99,8 @@ dependencies {
     implementation(libs.haze.materials)
     implementation(libs.symspellkt)
     implementation(libs.k3lp.core)
+    implementation(libs.shizuku.api)
+    implementation(libs.shizuku.provider)
     implementation(project(":keyboard-floris"))
 
     androidTestImplementation(platform(libs.androidx.compose.bom))
