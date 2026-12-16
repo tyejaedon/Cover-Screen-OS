@@ -293,6 +293,39 @@ internal class CoverComposeSurface(
     }
 
     /**
+     * Toggles [WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON] on the live cover window.
+     * Resets automatically when the surface detaches so battery cannot drain across screen-off.
+     */
+    fun setKeepScreenOn(keepAwake: Boolean): Boolean {
+        val view = composeView ?: return false
+        val manager = windowManager
+        val params = layoutParams
+        if (manager == null || params == null) return false
+
+        val previousFlags = params.flags
+        val updatedFlags = if (keepAwake) {
+            previousFlags or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        } else {
+            previousFlags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON.inv()
+        }
+        if (previousFlags == updatedFlags) return true
+
+        params.flags = updatedFlags
+        return try {
+            manager.updateViewLayout(view, params)
+            true
+        } catch (error: RuntimeException) {
+            params.flags = previousFlags
+            Log.w(logTag, "Unable to update keep-screen-on window flag", error)
+            false
+        }
+    }
+
+    /** Returns `true` when [WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON] is currently active. */
+    fun isKeepScreenOn(): Boolean =
+        ((layoutParams?.flags ?: 0) and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0
+
+    /**
      * Toggles [WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE] so an embedded `BasicTextField`
      * can bind the user's preferred system IME while search is open in `SYSTEM_IME` mode,
      * and restores non-focusable overlay behavior otherwise.
@@ -452,14 +485,22 @@ internal class CoverComposeSurface(
 
         /** Moves the surface to [Lifecycle.State.CREATED] while suppressed behind another app. */
         fun pause() {
-            registry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
-            registry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+            if (registry.currentState == Lifecycle.State.RESUMED) {
+                registry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
+            }
+            if (registry.currentState == Lifecycle.State.STARTED) {
+                registry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+            }
         }
 
         /** Restores the surface to [Lifecycle.State.RESUMED] when the launcher becomes touchable again. */
         fun resume() {
-            registry.handleLifecycleEvent(Lifecycle.Event.ON_START)
-            registry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+            if (registry.currentState == Lifecycle.State.CREATED) {
+                registry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+            }
+            if (registry.currentState == Lifecycle.State.STARTED) {
+                registry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+            }
         }
 
         /** Moves the surface to [Lifecycle.State.DESTROYED] and clears its [ViewModelStore]. */

@@ -1,6 +1,7 @@
 package com.tyejaedon.coverscreenos.ui.dashboard
 
 import android.os.SystemClock
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,6 +12,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.PendingActions
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -27,6 +29,8 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.tyejaedon.coverscreenos.launch.CoverLaunchTransportRouter
+import com.tyejaedon.coverscreenos.samsung.SamsungCoverHalBridge
+import com.tyejaedon.coverscreenos.ui.theme.oneui.OneUITheme
 
 /**
  * Expandable summary card on [DashboardScreen] displaying overall [DashboardStatus], required
@@ -40,8 +44,15 @@ fun DashboardHeroCard(state: DashboardState, modifier: Modifier = Modifier) {
     var expanded by remember { mutableStateOf(false) }
     // True on short viewports (<= 480dp) so card padding and line spacing tighten to fit better.
     val isCompactHeight = LocalConfiguration.current.screenHeightDp <= 480
+    val colors = OneUITheme.colors
     Card(
         onClick = { expanded = !expanded },
+        shape = OneUITheme.shapes.cardLarge,
+        colors = CardDefaults.cardColors(
+            containerColor = colors.cardSurface,
+            contentColor = colors.textPrimary
+        ),
+        border = BorderStroke(1.dp, colors.hairlineBorder),
         modifier = modifier.fillMaxWidth().semantics {
             stateDescription = "${state.title}, ${if (expanded) "expanded" else "collapsed"}"
         }
@@ -103,7 +114,16 @@ fun DashboardStatusDetails(state: DashboardState) {
     val context = LocalContext.current
     val transportRouter = remember(context) { CoverLaunchTransportRouter.getOrCreate(context) }
     val transportStatus by transportRouter.status.collectAsState()
+    val samsungProfile = remember(context) { SamsungCoverHalBridge.inspect(context) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (samsungProfile.isSamsungDevice) {
+            val oneUiTag = samsungProfile.oneUiVersionLabel ?: "Samsung One UI"
+            val policyTag = samsungProfile.subDisplayPolicy?.let { " · SubDisplay: $it" }.orEmpty()
+            Text(
+                "Hardware HAL: $oneUiTag$policyTag",
+                style = MaterialTheme.typography.bodyMedium
+            )
+        }
         Text(
             "Launch engine: ${transportStatus.activeTier.displayName}" +
                 if (transportStatus.isPrivilegedReady) " (Unlimited)" else " (MultiStar 50-app limit may apply)",

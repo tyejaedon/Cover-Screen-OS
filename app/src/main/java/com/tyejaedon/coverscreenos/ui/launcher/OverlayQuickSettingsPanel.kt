@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothDisabled
 import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.BrightnessHigh
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DoNotDisturbOff
@@ -50,6 +51,7 @@ import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.SyncDisabled
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Vibration
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Wifi
@@ -68,7 +70,9 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -109,6 +113,7 @@ internal fun QuickSettingsPanelTile(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val panelScope = rememberCoroutineScope()
 
     // Snapshot initial hardware/system states synchronously so the first frame reflects current values.
     var wifiEnabled by remember { mutableStateOf(QuickSettingsController.isWifiEnabled(context)) }
@@ -128,6 +133,9 @@ internal fun QuickSettingsPanelTile(
     var autoSyncEnabled by remember { mutableStateOf(QuickSettingsController.isAutoSyncEnabled()) }
     val nfcAvailable = remember { QuickSettingsController.isNfcAvailable(context) }
     var nfcEnabled by remember { mutableStateOf(QuickSettingsController.isNfcEnabled(context)) }
+    var keepAwakeEnabled by remember {
+        mutableStateOf(com.tyejaedon.coverscreenos.overlay.CoverAccessibilityService.isKeepScreenOnActiveService())
+    }
     var canWriteSettings by remember { mutableStateOf(QuickSettingsController.canWriteSystemSettings(context)) }
     var brightnessPercent by remember { mutableFloatStateOf(QuickSettingsController.getBrightnessPercent(context)) }
     var mediaVolumePercent by remember { mutableFloatStateOf(QuickSettingsController.getMediaVolumePercent(context)) }
@@ -151,6 +159,7 @@ internal fun QuickSettingsPanelTile(
         screenTimeoutMs = QuickSettingsController.getScreenTimeoutMs(context)
         autoSyncEnabled = QuickSettingsController.isAutoSyncEnabled()
         nfcEnabled = QuickSettingsController.isNfcEnabled(context)
+        keepAwakeEnabled = com.tyejaedon.coverscreenos.overlay.CoverAccessibilityService.isKeepScreenOnActiveService()
         canWriteSettings = QuickSettingsController.canWriteSystemSettings(context)
         brightnessPercent = QuickSettingsController.getBrightnessPercent(context)
         mediaVolumePercent = QuickSettingsController.getMediaVolumePercent(context)
@@ -427,6 +436,34 @@ internal fun QuickSettingsPanelTile(
                     onClick = {
                         QuickSettingsController.toggleNfc(context)
                         nfcEnabled = QuickSettingsController.isNfcEnabled(context)
+                    }
+                ),
+                QuickSettingsTileSpec(
+                    label = "Screenshot",
+                    icon = Icons.Filled.CameraAlt,
+                    isEnabled = false,
+                    isAvailable = true,
+                    onClick = {
+                        onDismiss()
+                        panelScope.launch {
+                            kotlinx.coroutines.delay(240L)
+                            com.tyejaedon.coverscreenos.overlay.CoverAccessibilityService
+                                .captureCoverScreenshotOnActiveService()
+                        }
+                    }
+                ),
+                QuickSettingsTileSpec(
+                    label = "Keep Awake",
+                    icon = Icons.Filled.Visibility,
+                    isEnabled = keepAwakeEnabled,
+                    isAvailable = true,
+                    onClick = {
+                        val next = !keepAwakeEnabled
+                        if (com.tyejaedon.coverscreenos.overlay.CoverAccessibilityService
+                                .setKeepScreenOnActiveService(next)
+                        ) {
+                            keepAwakeEnabled = next
+                        }
                     }
                 )
             )
