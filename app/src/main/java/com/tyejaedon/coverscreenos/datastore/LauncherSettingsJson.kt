@@ -67,6 +67,18 @@ internal object LauncherSettingsJson {
                 }
             }
         )
+        put("dynamicColorEnabled", settings.dynamicColorEnabled)
+        put("clockStyle", settings.clockStyle.name)
+        put("clockFormat", settings.clockFormat.name)
+        put("appGridDensity", settings.appGridDensity.name)
+        put("showAppLabels", settings.showAppLabels)
+        put("redactNotificationsOnLockscreen", settings.redactNotificationsOnLockscreen)
+        put("recentsMode", settings.recentsMode.name)
+        put("bottomBarHeightPreset", settings.bottomBarHeightPreset.name)
+        put("bottomBarPillVisible", settings.bottomBarPillVisible)
+        put("bottomBarSwipeLeftAction", settings.bottomBarSwipeLeftAction.name)
+        put("bottomBarSwipeRightAction", settings.bottomBarSwipeRightAction.name)
+        put("systemHapticsEnabled", settings.systemHapticsEnabled)
     }.toString(2)
 
     /**
@@ -214,7 +226,35 @@ internal object LauncherSettingsJson {
             } else {
                 PreferredLaunchTransport.AUTO
             },
-            perAppCoverProfiles = decodedProfiles
+            perAppCoverProfiles = decodedProfiles,
+            dynamicColorEnabled = if (json.has("dynamicColorEnabled")) json.getBoolean("dynamicColorEnabled") else false,
+            clockStyle = if (json.has("clockStyle")) enumValue(json.getString("clockStyle")) else CoverClockStyle.COMPACT_LEFT,
+            clockFormat = if (json.has("clockFormat")) enumValue(json.getString("clockFormat")) else CoverClockFormat.SYSTEM,
+            appGridDensity = if (json.has("appGridDensity")) enumValue(json.getString("appGridDensity")) else CoverGridDensity.GRID_4X3,
+            showAppLabels = if (json.has("showAppLabels")) json.getBoolean("showAppLabels") else true,
+            redactNotificationsOnLockscreen = if (json.has("redactNotificationsOnLockscreen")) {
+                json.getBoolean("redactNotificationsOnLockscreen")
+            } else {
+                false
+            },
+            recentsMode = if (json.has("recentsMode")) enumValue(json.getString("recentsMode")) else CoverRecentsMode.AUTO_FALLBACK,
+            bottomBarHeightPreset = if (json.has("bottomBarHeightPreset")) {
+                enumValue(json.getString("bottomBarHeightPreset"))
+            } else {
+                BottomBarHeightPreset.STANDARD
+            },
+            bottomBarPillVisible = if (json.has("bottomBarPillVisible")) json.getBoolean("bottomBarPillVisible") else true,
+            bottomBarSwipeLeftAction = if (json.has("bottomBarSwipeLeftAction")) {
+                enumValue(json.getString("bottomBarSwipeLeftAction"))
+            } else {
+                BottomBarSwipeAction.BACK
+            },
+            bottomBarSwipeRightAction = if (json.has("bottomBarSwipeRightAction")) {
+                enumValue(json.getString("bottomBarSwipeRightAction"))
+            } else {
+                BottomBarSwipeAction.RECENTS
+            },
+            systemHapticsEnabled = if (json.has("systemHapticsEnabled")) json.getBoolean("systemHapticsEnabled") else true
         )
     }
 

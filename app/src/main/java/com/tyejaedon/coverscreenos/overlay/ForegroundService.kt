@@ -207,10 +207,17 @@ class ForegroundService : Service() {
         }
 
         /**
-         * Opens the in-overlay Cover Recents carousel.
+         * Opens the Cover Recents overview according to the user's configured [com.tyejaedon.coverscreenos.datastore.CoverRecentsMode].
          */
         fun requestCoverRecents(): Boolean {
             return activeServiceRef?.get()?.requestCoverRecentsInternal() ?: false
+        }
+
+        /**
+         * Performs a 1-swipe Quick Switch to the previous active cover app (or resumes the last app from Home).
+         */
+        fun requestQuickSwitchLastCoverApp(): Boolean {
+            return activeServiceRef?.get()?.requestQuickSwitchLastCoverAppInternal() ?: false
         }
 
         /** Notifies the running service that [CoverAccessibilityService] connected with a host. */
@@ -330,9 +337,13 @@ class ForegroundService : Service() {
     private val widgetHostManager by lazy {
         com.tyejaedon.coverscreenos.ui.widgets.CoverAppWidgetHostManager(this)
     }
+    // Cached latest LauncherSettings snapshot used for synchronous Recents / gesture routing.
+    @Volatile
+    private var latestLauncherSettings: com.tyejaedon.coverscreenos.datastore.LauncherSettings =
+        com.tyejaedon.coverscreenos.datastore.LauncherSettings()
     // Tracks recently opened cover apps (most-recent-first) and Cover Recents carousel visibility.
     private lateinit var recentAppsTracker: CoverRecentAppsTracker
-    // Dispatches native system Recents (GLOBAL_ACTION_RECENTS); custom Cover Recents fallback is disabled for now.
+    // Coordinates native system Recents (GLOBAL_ACTION_RECENTS) with automatic One UI Cover Recents fallback.
     private val systemRecentsMenuController by lazy {
         SystemRecentsMenuController(
             serviceScope = serviceScope,
@@ -349,14 +360,9 @@ class ForegroundService : Service() {
             scheduleRetarget = { reason ->
                 scheduleRetarget(reason = reason)
             },
-            allowCoverRecentsFallback = false
+            recentsModeProvider = { latestLauncherSettings.recentsMode }
         )
     }
-    // Verifies shortly after dispatching GLOBAL_ACTION_RECENTS whether native Recents actually appeared.
-    private var pendingNativeRecentsVerifyJob: Job? = null
-    // Cached per-session flag when the cover firmware ignores GLOBAL_ACTION_RECENTS so fallback opens instantly.
-    @Volatile
-    private var nativeRecentsUnsupportedOnCover = false
 
     // Mutable state holder for suppression session IDs, resume stability counts, reclaim cooldown, and call passthrough.
     private val suppressionState = OverlaySuppressionState()
@@ -564,6 +570,11 @@ class ForegroundService : Service() {
         )
         appRepository = PackageManagerAppScannerRepository(this)
         launcherSettingsStore = LauncherSettingsStore(this)
+        serviceScope.launch {
+            launcherSettingsStore.settings.collect { snapshot ->
+                latestLauncherSettings = snapshot
+            }
+        }
         recentAppsTracker = CoverRecentAppsTracker(selfPackageName = packageName)
         overlayWindowController = OverlayWindowController()
         coverDisplayHelper = CoverDisplayHelper(this)
@@ -689,8 +700,11 @@ class ForegroundService : Service() {
                 }
             },
             recentAppPackages = recentAppsTracker.recentPackages,
+            lockedRecentAppPackages = recentAppsTracker.lockedPackages,
             isRecentsSheetVisible = recentAppsTracker.isRecentsSheetVisible,
             onRequestRecents = { requestCoverRecentsInternal() },
+            onQuickSwitchLastApp = { requestQuickSwitchLastCoverAppInternal() },
+            onToggleLockRecentApp = { pkg -> recentAppsTracker.toggleLockApp(pkg) },
             onDismissRecentApp = { pkg -> recentAppsTracker.removeApp(pkg) },
             onClearAllRecentApps = { recentAppsTracker.clearAll() },
             onSetRecentsSheetVisible = { visible -> recentAppsTracker.setRecentsSheetVisible(visible) },
@@ -707,17 +721,33 @@ class ForegroundService : Service() {
     }
 
     /**
-     * Routes recents requests to native Android/One UI Recents while the custom in-overlay
-     * Cover Recents implementation is disabled.
+     * Routes recents requests according to [com.tyejaedon.coverscreenos.datastore.LauncherSettings.recentsMode]
+     * (native system Recents with automatic One UI Cover Recents fallback, instant Cover Switcher, or System Only).
      */
     private fun requestCoverRecentsInternal(): Boolean {
         if (!overlayRequested || !hasRuntimePrerequisites() || isDeviceUnfolded()) return false
-
-        pendingNativeRecentsVerifyJob?.cancel()
-        pendingNativeRecentsVerifyJob = null
-
-        recentAppsTracker.setRecentsSheetVisible(false)
+        if (coverDisplayHelper.getDisplayLockStatus()) return false
         return systemRecentsMenuController.requestSystemRecents()
+    }
+
+    /**
+     * Switches directly to the previous active cover app (when a user app is foregrounded) or
+     * resumes the most recent cover app (when invoked from the cover home overlay).
+     */
+    private fun requestQuickSwitchLastCoverAppInternal(): Boolean {
+        if (!overlayRequested || !hasRuntimePrerequisites() || isDeviceUnfolded()) return false
+        if (coverDisplayHelper.getDisplayLockStatus()) return false
+
+        val currentForeground = if (isOverlaySuppressedForAppLaunch) {
+            CoverAccessibilityService.currentForegroundPackage()?.takeIf { it != packageName }
+                ?: launchSuppressedPackageName
+        } else {
+            null
+        }
+        val targetPkg = recentAppsTracker.resolveQuickSwitchTarget(currentForeground) ?: return false
+        val host = launcherOverlayHost ?: return false
+        val label = targetPkg.substringAfterLast('.').ifBlank { targetPkg }
+        return host.onAppSelected(com.tyejaedon.coverscreenos.models.AppModel(name = label, packageName = targetPkg))
     }
 
     /**
@@ -1297,7 +1327,8 @@ class ForegroundService : Service() {
 
     /** Stops monitoring, clears suppression state, unregisters listeners, and detaches the overlay. */
     private fun teardownOverlayRuntime() {
-        nativeRecentsUnsupportedOnCover = false
+        systemRecentsMenuController.cancelPendingVerification()
+        systemRecentsMenuController.resetSessionCache()
         clearAppLaunchSuppression()
         foldPostureJob?.cancel()
         foldPostureJob = null

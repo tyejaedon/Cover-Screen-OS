@@ -1,5 +1,7 @@
 package com.tyejaedon.coverscreenos.ui.launcher
 
+import android.app.Notification
+import android.text.format.DateFormat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -44,10 +46,14 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.tyejaedon.coverscreenos.datastore.CoverClockFormat
+import com.tyejaedon.coverscreenos.datastore.CoverClockStyle
 import com.tyejaedon.coverscreenos.models.AppModel
 import com.tyejaedon.coverscreenos.models.CoverNotificationModel
 import com.tyejaedon.coverscreenos.ui.CoverSearchUiTestTags
@@ -57,6 +63,8 @@ import com.tyejaedon.coverscreenos.ui.theme.CoverOSTextStyles
 import com.tyejaedon.coverscreenos.ui.theme.coverScreenPadding
 import com.tyejaedon.coverscreenos.ui.theme.oneui.CoverOneUITokens
 import com.tyejaedon.coverscreenos.ui.theme.oneui.oneUiChip
+import com.tyejaedon.coverscreenos.ui.theme.oneui.oneUiEffectiveAccent
+import dev.chrisbanes.haze.HazeState
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
@@ -87,21 +95,28 @@ internal fun LockAndDockTile(
     onAppSelected: (AppModel) -> Unit,
     onOpenSearch: () -> Unit,
     onRequestUnlock: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    clockStyle: CoverClockStyle = CoverClockStyle.COMPACT_LEFT,
+    hazeState: HazeState? = null
 ) {
+    val accent = oneUiEffectiveAccent()
     val nowBarNotificationKeys = remember(nowBarActivities) {
         nowBarActivities.mapNotNull { it.notification?.notificationKey }.toSet()
+    }
+    // Filter out VISIBILITY_SECRET notifications from lockscreen badges while locked.
+    val visibleHighlightNotifications = remember(notifications, isDeviceLocked) {
+        if (isDeviceLocked) {
+            notifications.filterNot { it.visibility == Notification.VISIBILITY_SECRET }
+        } else {
+            notifications
+        }
     }
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
-                .padding(
-                    start = displayPolishSpec.cutoutStartPadding,
-                    end = displayPolishSpec.cutoutEndPadding
-                ),
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Column(
@@ -131,49 +146,155 @@ internal fun LockAndDockTile(
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.Top
-                ) {
-                    Column(
-                        modifier = Modifier.weight(0.95f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        LockTopNotificationHighlights(
-                            notifications = notifications,
-                            excludedNotificationKeys = nowBarNotificationKeys,
-                            onNotificationOpen = onNotificationOpen,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        Text(
-                            text = timeLabel,
-                            style = CoverOSTextStyles.ClockText.copy(fontSize = 28.sp),
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Clip
-                        )
-                        Text(
-                            text = dateLabel,
-                            style = CoverOSTextStyles.DateText,
-                            color = Color.White.copy(alpha = 0.85f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                when (clockStyle) {
+                    CoverClockStyle.CENTERED_HERO -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            LockTopNotificationHighlights(
+                                notifications = visibleHighlightNotifications,
+                                excludedNotificationKeys = nowBarNotificationKeys,
+                                onNotificationOpen = { model ->
+                                    if (isDeviceLocked) onRequestUnlock() else onNotificationOpen(model)
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            SearchAffordanceButton(
+                                onClick = onOpenSearch,
+                                minHeight = displayPolishSpec.statusChipMinHeight
+                            )
+                        }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = timeLabel,
+                                style = CoverOSTextStyles.ClockText.copy(
+                                    fontSize = 36.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = Color.White,
+                                maxLines = 1,
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                text = dateLabel,
+                                style = CoverOSTextStyles.DateText,
+                                color = Color.White.copy(alpha = 0.85f),
+                                maxLines = 1,
+                                textAlign = TextAlign.Center
+                            )
+                        }
                     }
+                    CoverClockStyle.STACKED_ONE_UI -> {
+                        val timeDigits = timeLabel.substringBefore(' ').split(':')
+                        val hoursPart = timeDigits.getOrElse(0) { timeLabel }.padStart(2, '0')
+                        val minutesPart = timeDigits.getOrElse(1) { "" }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(0.95f),
+                                verticalArrangement = Arrangement.spacedBy(0.dp)
+                            ) {
+                                LockTopNotificationHighlights(
+                                    notifications = visibleHighlightNotifications,
+                                    excludedNotificationKeys = nowBarNotificationKeys,
+                                    onNotificationOpen = { model ->
+                                        if (isDeviceLocked) onRequestUnlock() else onNotificationOpen(model)
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Text(
+                                    text = hoursPart,
+                                    style = CoverOSTextStyles.ClockText.copy(
+                                        fontSize = 36.sp,
+                                        lineHeight = 36.sp,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = Color.White,
+                                    maxLines = 1
+                                )
+                                if (minutesPart.isNotEmpty()) {
+                                    Text(
+                                        text = minutesPart,
+                                        style = CoverOSTextStyles.ClockText.copy(
+                                            fontSize = 36.sp,
+                                            lineHeight = 36.sp,
+                                            fontWeight = FontWeight.Light
+                                        ),
+                                        color = accent,
+                                        maxLines = 1
+                                    )
+                                }
+                                Text(
+                                    text = dateLabel,
+                                    style = CoverOSTextStyles.DateText,
+                                    color = Color.White.copy(alpha = 0.85f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            SearchAffordanceButton(
+                                onClick = onOpenSearch,
+                                minHeight = displayPolishSpec.statusChipMinHeight
+                            )
+                        }
+                    }
+                    CoverClockStyle.COMPACT_LEFT -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(0.95f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                LockTopNotificationHighlights(
+                                    notifications = visibleHighlightNotifications,
+                                    excludedNotificationKeys = nowBarNotificationKeys,
+                                    onNotificationOpen = { model ->
+                                        if (isDeviceLocked) onRequestUnlock() else onNotificationOpen(model)
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
 
-                    SearchAffordanceButton(
-                        onClick = onOpenSearch,
-                        minHeight = displayPolishSpec.statusChipMinHeight
-                    )
+                                Text(
+                                    text = timeLabel,
+                                    style = CoverOSTextStyles.ClockText.copy(fontSize = 28.sp),
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Clip
+                                )
+                                Text(
+                                    text = dateLabel,
+                                    style = CoverOSTextStyles.DateText,
+                                    color = Color.White.copy(alpha = 0.85f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            SearchAffordanceButton(
+                                onClick = onOpenSearch,
+                                minHeight = displayPolishSpec.statusChipMinHeight
+                            )
+                        }
+                    }
                 }
             }
 
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                     .padding(horizontal = 8.dp)
                     .padding(bottom = displayPolishSpec.dockBottomPadding),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -189,7 +310,8 @@ internal fun LockAndDockTile(
                         dockSlots = dockSlots,
                         onAppSelected = onAppSelected,
                         slotFourAllApps = dockSlotFourAllApps,
-                        onOpenAllApps = onOpenAllApps
+                        onOpenAllApps = onOpenAllApps,
+                        hazeState = hazeState
                     )
                 }
             }
@@ -206,21 +328,19 @@ private val LOCK_PILL_DIM_RGB_COLORS = listOf(
     Color(0xFFD66A78)
 )
 
+private val LOCK_PILL_OUTER_RGB_COLORS = LOCK_PILL_DIM_RGB_COLORS.map { it.copy(alpha = 0.16f) }
+private val LOCK_PILL_INNER_RGB_COLORS = LOCK_PILL_DIM_RGB_COLORS.map { it.copy(alpha = 0.34f) }
+
 /**
  * Draws a subtle two-pass RGB gradient halo and crisp inner rim behind a chip via [drawBehind].
  */
 private fun Modifier.dimRgbGlow(): Modifier = this.drawBehind {
-    // Base chip corner radius and diagonal gradient endpoints spanning the chip bounds.
     val cornerPx = CoverOneUITokens.radiusChip.toPx()
     val start = Offset(0f, 0f)
     val end = Offset(size.width, size.height)
-    // Alpha-attenuated stop palettes for the diffused outer halo and crisper inner border.
-    val outerColors = LOCK_PILL_DIM_RGB_COLORS.map { it.copy(alpha = 0.16f) }
-    val innerColors = LOCK_PILL_DIM_RGB_COLORS.map { it.copy(alpha = 0.34f) }
-    // Soft outer halo stroke followed by a tighter, brighter inner rim stroke.
     val outerExpandPx = 3.dp.toPx()
     drawRoundRect(
-        brush = Brush.linearGradient(colors = outerColors, start = start, end = end),
+        brush = Brush.linearGradient(colors = LOCK_PILL_OUTER_RGB_COLORS, start = start, end = end),
         topLeft = Offset(-outerExpandPx, -outerExpandPx),
         size = Size(size.width + outerExpandPx * 2f, size.height + outerExpandPx * 2f),
         cornerRadius = CornerRadius(cornerPx + outerExpandPx, cornerPx + outerExpandPx),
@@ -229,7 +349,7 @@ private fun Modifier.dimRgbGlow(): Modifier = this.drawBehind {
     // Slight inset expansion for the thin inner rim stroke around the chip edge.
     val borderExpandPx = 0.75.dp.toPx()
     drawRoundRect(
-        brush = Brush.linearGradient(colors = innerColors, start = start, end = end),
+        brush = Brush.linearGradient(colors = LOCK_PILL_INNER_RGB_COLORS, start = start, end = end),
         topLeft = Offset(-borderExpandPx, -borderExpandPx),
         size = Size(size.width + borderExpandPx * 2f, size.height + borderExpandPx * 2f),
         cornerRadius = CornerRadius(cornerPx + borderExpandPx, cornerPx + borderExpandPx),
@@ -391,8 +511,19 @@ private fun LockTopNotificationHighlights(
     }
 }
 
-/** Returns the formatted local wall-clock time string (`h:mm a`) for the lockscreen clock. */
-internal fun currentCoverTime(): String = LocalTime.now().format(DateTimeFormatter.ofPattern("h:mm a", Locale.getDefault()))
+/** Returns the formatted local wall-clock time string respecting [format] and system 24-hour preference. */
+internal fun currentCoverTime(
+    context: android.content.Context? = null,
+    format: CoverClockFormat = CoverClockFormat.SYSTEM
+): String {
+    val use24Hour = when (format) {
+        CoverClockFormat.TWENTY_FOUR_HOUR -> true
+        CoverClockFormat.TWELVE_HOUR -> false
+        CoverClockFormat.SYSTEM -> context?.let { DateFormat.is24HourFormat(it) } ?: false
+    }
+    val pattern = if (use24Hour) "HH:mm" else "h:mm a"
+    return LocalTime.now().format(DateTimeFormatter.ofPattern(pattern, Locale.getDefault()))
+}
 
 /** Returns the formatted short local date string (`EEE, MMM d`) shown beneath the lockscreen clock. */
 internal fun currentCoverDate(): String = LocalDate.now().format(DateTimeFormatter.ofPattern("EEE, MMM d", Locale.getDefault()))

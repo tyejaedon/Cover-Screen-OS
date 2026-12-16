@@ -4,13 +4,17 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityGestureEvent
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
+import android.content.ContentValues
 import android.content.Intent
+import android.graphics.Bitmap
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.MediaStore
 import android.util.Log
 import android.view.Display
 import android.view.Gravity
@@ -18,16 +22,24 @@ import android.view.KeyEvent
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityWindowInfo
+import android.widget.Toast
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.tyejaedon.coverscreenos.datastore.BottomBarSwipeAction
 import com.tyejaedon.coverscreenos.datastore.LauncherSettings
 import com.tyejaedon.coverscreenos.notifications.AlarmPackageMatchers
 import com.tyejaedon.coverscreenos.overlay.surface.CoverComposeSurface
 import com.tyejaedon.coverscreenos.notifications.CallPackageMatchers
+import com.tyejaedon.coverscreenos.samsung.OneUiHaptics
 import com.tyejaedon.coverscreenos.ui.launcher.CoverAppGridOverlay
 import com.tyejaedon.coverscreenos.ui.theme.CoverOSTheme
 import java.lang.ref.WeakReference
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.Executors
 import kotlinx.coroutines.launch
 
 /**
@@ -388,6 +400,18 @@ class CoverAccessibilityService : AccessibilityService() {
         fun restoreGestureBarIfNeededOnActiveService() {
             activeServiceRef?.get()?.attachGestureBarIfNeeded()
         }
+
+        /** Captures a hardware screenshot of the active cover display via `AccessibilityService.takeScreenshot`. */
+        fun captureCoverScreenshotOnActiveService(): Boolean =
+            activeServiceRef?.get()?.captureCoverScreenshot() == true
+
+        /** Toggles `FLAG_KEEP_SCREEN_ON` on the cover overlay window while reading/interacting. */
+        fun setKeepScreenOnActiveService(enabled: Boolean): Boolean =
+            activeServiceRef?.get()?.setCoverKeepScreenOn(enabled) == true
+
+        /** Returns `true` when `FLAG_KEEP_SCREEN_ON` is currently active on the cover overlay window. */
+        fun isKeepScreenOnActiveService(): Boolean =
+            activeServiceRef?.get()?.isCoverKeepScreenOn() == true
     }
 
     private inline fun logDebug(message: () -> String) {
@@ -584,12 +608,15 @@ class CoverAccessibilityService : AccessibilityService() {
                 .collectAsStateWithLifecycle(initialValue = LauncherSettings())
             val recentAppPackages by host.recentAppPackages
                 .collectAsStateWithLifecycle(initialValue = emptyList())
+            val lockedRecentAppPackages by host.lockedRecentAppPackages
+                .collectAsStateWithLifecycle(initialValue = emptySet())
             val isRecentsVisible by host.isRecentsSheetVisible
                 .collectAsStateWithLifecycle(initialValue = false)
 
             CoverOSTheme(
                 themePreference = launcherSettings.themePreference,
                 accentColor = launcherSettings.accentColor,
+                dynamicColorEnabled = launcherSettings.dynamicColorEnabled,
                 panelCornerRadiusDp = launcherSettings.panelCornerRadiusDp
             ) {
                 CoverAppGridOverlay(
@@ -622,15 +649,29 @@ class CoverAccessibilityService : AccessibilityService() {
                     onRequestUnlock = { host.onRequestUnlock() },
                     onRequestScreenOff = { requestScreenOff() },
                     onRequestSystemShade = { requestSystemShade() },
+                    onRequestCoverScreenshot = { captureCoverScreenshot() },
+                    onQuickSwitchLastApp = { host.onQuickSwitchLastApp() },
                     onOpenCustomize = { host.onOpenCustomize() },
                     recentAppPackages = recentAppPackages,
+                    lockedRecentAppPackages = lockedRecentAppPackages,
                     isRecentsVisible = isRecentsVisible,
                     onRequestRecents = { host.onRequestRecents() },
+                    onToggleLockRecentApp = { pkg -> host.onToggleLockRecentApp(pkg) },
                     onDismissRecentApp = { pkg -> host.onDismissRecentApp(pkg) },
                     onClearAllRecentApps = { host.onClearAllRecentApps() },
                     onDismissRecents = { host.onSetRecentsSheetVisible(false) },
                     hideOngoingNotifications = launcherSettings.hideOngoingNotifications,
                     notificationGlassmorphismEnabled = launcherSettings.notificationGlassmorphismEnabled,
+                    redactNotificationsOnLockscreen = launcherSettings.redactNotificationsOnLockscreen,
+                    clockStyle = launcherSettings.clockStyle,
+                    clockFormat = launcherSettings.clockFormat,
+                    appGridDensity = launcherSettings.appGridDensity,
+                    showAppLabels = launcherSettings.showAppLabels,
+                    bottomBarHeightPreset = launcherSettings.bottomBarHeightPreset,
+                    bottomBarPillVisible = launcherSettings.bottomBarPillVisible,
+                    bottomBarSwipeLeftAction = launcherSettings.bottomBarSwipeLeftAction,
+                    bottomBarSwipeRightAction = launcherSettings.bottomBarSwipeRightAction,
+                    systemHapticsEnabled = launcherSettings.systemHapticsEnabled,
                     onHideOngoingNotificationsChanged = { hide ->
                         overlayScope.launch {
                             runCatching {
@@ -724,6 +765,126 @@ class CoverAccessibilityService : AccessibilityService() {
     /** Returns `true` when [launcherSurface] is actively attached to its display window. */
     fun isLauncherAttached(): Boolean = launcherSurface?.isAttached() == true
 
+    /** Updates whether [launcherSurface] keeps the cover display awake while active. */
+    fun setCoverKeepScreenOn(enabled: Boolean): Boolean =
+        launcherSurface?.setKeepScreenOn(enabled) == true
+
+    /** Returns `true` when [launcherSurface] currently holds `FLAG_KEEP_SCREEN_ON`. */
+    fun isCoverKeepScreenOn(): Boolean =
+        launcherSurface?.isKeepScreenOn() == true
+
+    /**
+     * Captures a hardware-buffer screenshot of the active cover display via
+     * [AccessibilityService.takeScreenshot] and saves a timestamped PNG to MediaStore.
+     */
+    internal fun captureCoverScreenshot(): Boolean {
+        val displayId = effectiveCoverDisplayId() ?: return false
+        val ioExecutor = Executors.newSingleThreadExecutor()
+        return runCatching {
+            takeScreenshot(
+                displayId,
+                mainExecutor,
+                object : TakeScreenshotCallback {
+                    override fun onSuccess(screenshot: ScreenshotResult) {
+                        ioExecutor.execute {
+                            try {
+                                val hardwareBuffer = screenshot.hardwareBuffer
+                                val bitmap = hardwareBuffer.use { buffer ->
+                                    Bitmap.wrapHardwareBuffer(buffer, screenshot.colorSpace)
+                                        ?.copy(Bitmap.Config.ARGB_8888, false)
+                                }
+                                if (bitmap != null) {
+                                    val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+                                    val values = ContentValues().apply {
+                                        put(MediaStore.Images.Media.DISPLAY_NAME, "CoverOS_$stamp.png")
+                                        put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                                        put(
+                                            MediaStore.Images.Media.RELATIVE_PATH,
+                                            "${Environment.DIRECTORY_PICTURES}/Screenshots"
+                                        )
+                                        put(MediaStore.Images.Media.IS_PENDING, 1)
+                                    }
+                                    val resolver = applicationContext.contentResolver
+                                    val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                                    if (uri != null) {
+                                        resolver.openOutputStream(uri)?.use { out ->
+                                            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                                        }
+                                        values.clear()
+                                        values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                                        resolver.update(uri, values, null, null)
+                                    }
+                                    bitmap.recycle()
+                                    Handler(Looper.getMainLooper()).post {
+                                        OneUiHaptics.perform(
+                                            this@CoverAccessibilityService,
+                                            OneUiHaptics.Event.GESTURE_PROMOTE,
+                                            enabled = true
+                                        )
+                                        runCatching {
+                                            val coverDisplay = (getSystemService(DISPLAY_SERVICE) as? DisplayManager)
+                                                ?.getDisplay(displayId)
+                                            val toastCtx = if (coverDisplay != null) {
+                                                createDisplayContext(coverDisplay)
+                                            } else {
+                                                this@CoverAccessibilityService
+                                            }
+                                            Toast.makeText(toastCtx, "Cover screenshot saved", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                }
+                            } catch (e: Throwable) {
+                                Log.w(LAUNCHER_SURFACE_LOG_TAG, "Failed saving cover screenshot: ${e.message}")
+                            } finally {
+                                ioExecutor.shutdown()
+                            }
+                        }
+                    }
+
+                    override fun onFailure(errorCode: Int) {
+                        Log.w(LAUNCHER_SURFACE_LOG_TAG, "takeScreenshot failed code=$errorCode display=$displayId")
+                        ioExecutor.shutdown()
+                    }
+                }
+            )
+            true
+        }.getOrElse { error ->
+            Log.w(LAUNCHER_SURFACE_LOG_TAG, "takeScreenshot dispatch failed: ${error.message}")
+            ioExecutor.shutdown()
+            false
+        }
+    }
+
+    private fun dispatchBottomBarAction(action: BottomBarSwipeAction) {
+        when (action) {
+            BottomBarSwipeAction.BACK -> {
+                if (!shouldThrottleGlobalAction()) {
+                    performGlobalAction(GLOBAL_ACTION_BACK)
+                }
+            }
+            BottomBarSwipeAction.RECENTS -> {
+                ForegroundService.requestCoverRecents()
+            }
+            BottomBarSwipeAction.QUICK_SWITCH_LAST_APP -> {
+                if (!ForegroundService.requestQuickSwitchLastCoverApp()) {
+                    ForegroundService.requestCoverRecents()
+                }
+            }
+            BottomBarSwipeAction.NOTIFICATIONS -> {
+                requestSystemShade()
+            }
+            BottomBarSwipeAction.SCREENSHOT -> {
+                captureCoverScreenshot()
+            }
+            BottomBarSwipeAction.HOME -> {
+                if (!shouldThrottleGlobalAction()) {
+                    performGlobalAction(GLOBAL_ACTION_HOME)
+                }
+                ForegroundService.requestOverlayReclaim(reason = "gesture_bar_custom_home")
+            }
+        }
+    }
+
     /** Updates whether [launcherSurface] can accept IME focus for system keyboard input. */
     fun setLauncherImeFocusable(focusable: Boolean) {
         launcherSurface?.setImeFocusable(focusable)
@@ -758,15 +919,17 @@ class CoverAccessibilityService : AccessibilityService() {
         }
         detachGestureBar(reason = "reattach_gesture_bar")
 
+        val host = launcherHost
         val coverDisplay = (getSystemService(DISPLAY_SERVICE) as? DisplayManager)
             ?.getDisplay(coverDisplayId)
             ?.takeIf { it.isValid }
             ?: return
         val displayDensity = createDisplayContext(coverDisplay).resources.displayMetrics.density
-        val barHeightPx = (BOTTOM_BAR_HEIGHT.value * displayDensity).toInt().coerceAtLeast(1)
+        // Allocate max height bucket (42dp) so live user preset adjustments fit without window recreation.
+        val barWindowHeightPx = (42f * displayDensity).toInt().coerceAtLeast(1)
         val config = com.tyejaedon.coverscreenos.overlay.surface.CoverSurfaceWindowConfig(
             width = WindowManager.LayoutParams.MATCH_PARENT,
-            height = barHeightPx,
+            height = barWindowHeightPx,
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
             extraFlags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
         )
@@ -776,6 +939,12 @@ class CoverAccessibilityService : AccessibilityService() {
             logTag = LAUNCHER_SURFACE_LOG_TAG
         )
         val attached = barSurface.attach(display = coverDisplay, windowConfig = config) {
+            val barSettings = if (host != null) {
+                val observed by host.settings.collectAsStateWithLifecycle(initialValue = LauncherSettings())
+                observed
+            } else {
+                LauncherSettings()
+            }
             CoverBottomGestureBar(
                 onHomeGesture = {
                     if (!shouldThrottleGlobalAction()) {
@@ -784,11 +953,12 @@ class CoverAccessibilityService : AccessibilityService() {
                     ForegroundService.requestOverlayReclaim(reason = "gesture_bar_home")
                 },
                 onRecentsGesture = { ForegroundService.requestCoverRecents() },
-                onBackGesture = {
-                    if (!shouldThrottleGlobalAction()) {
-                        performGlobalAction(GLOBAL_ACTION_BACK)
-                    }
-                }
+                onBackGesture = { dispatchBottomBarAction(BottomBarSwipeAction.BACK) },
+                barHeight = barSettings.bottomBarHeightPreset.heightDp.dp,
+                pillVisible = barSettings.bottomBarPillVisible,
+                hapticsEnabled = barSettings.systemHapticsEnabled,
+                onSwipeLeft = { dispatchBottomBarAction(barSettings.bottomBarSwipeLeftAction) },
+                onSwipeRight = { dispatchBottomBarAction(barSettings.bottomBarSwipeRightAction) }
             )
         }
         if (attached) {

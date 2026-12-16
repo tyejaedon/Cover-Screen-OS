@@ -23,7 +23,8 @@ display. Cover-display behavior depends on the phone's Android and OEM build.
 | [Contributing](CONTRIBUTING.md) | Issue, milestone, branch, and PR workflow |
 | [Agent protocol](docs/agent-protocol.md) | Repository rules for automated contributions |
 | [Module organization plan](docs/architecture/module-organization-plan.md) | Proposed package/module organization, not the current build structure |
-| [Overlay migration history](docs/architecture/Overlay-architecture-shift-plan.md) | How the launcher moved to accessibility hosting |
+| [Launcher accessibility migration](docs/plan-launcherAccessibilityOverlayMigration.prompt.md) | Historical migration to accessibility-owned window hosting |
+| [One UI 8 overlay restyle](docs/architecture/plan-overlayOneUI8Restyle.md) | Design tokens, frosted depth tiers, squircles, and cover panel hierarchy |
 
 The architecture guide describes implemented behavior. Older plans describe
 design goals and migration stages; they are not proof that a feature has shipped.
@@ -139,8 +140,12 @@ launcher mode.
 | `BLUETOOTH_CONNECT` | Bluetooth state and best-effort Quick Settings actions |
 | `WRITE_SETTINGS` | Brightness control; granted through "Modify system settings" |
 | `ACCESS_WIFI_STATE`, `CHANGE_WIFI_STATE` | WiFi state and best-effort actions; Android may require opening system settings instead |
+| `INTERNET`, `ACCESS_NETWORK_STATE` | Loopback-only local Wireless ADB (`127.0.0.1` / local interface) TLS 1.3 + SPAKE2+ pairing and `NsdManager` discovery |
+| `ACCESS_NOTIFICATION_POLICY` | Do Not Disturb state and Quick Settings control |
+| `READ_CALENDAR` | Optional Now Brief upcoming calendar pill on the cover lock page |
+| `READ_SYNC_SETTINGS`, `WRITE_SYNC_SETTINGS` | Auto-sync Quick Settings tile |
 | `USE_BIOMETRIC` | System unlock bridge where available |
-| `VIBRATE` | Haptic feedback |
+| `VIBRATE` | One UI linear-actuator haptic primitives (`VibratorManager` / `VibrationEffect.Composition`) |
 
 The [manifest](app/src/main/AndroidManifest.xml) is the source of truth for
 declarations. Optional access is not part of the core launcher-start checklist.
@@ -148,19 +153,14 @@ declarations. Optional access is not part of the core launcher-start checklist.
 ## Using the launcher
 
 Fold the phone with the runtime enabled and a usable cover display available.
-The cover launcher has notification, lock, and app-grid pages. Tap a grid or dock
-entry to request an app launch; locked-device launches use the system unlock
-bridge. On the lock page, swipe down for Quick Settings or tap search for the
-search/input surface.
+The cover launcher hosts a multi-page One UI 8 surface:
+- **Notifications (Page 0)**: Per-app stacked cards, `"Now"` / `"Earlier"` buckets, bidirectional swipe-to-dismiss (isolated from pager swipes), 15-minute OS snoozing, action chips, `RemoteInput` smart-reply chips, and lockscreen privacy redaction.
+- **Lock & Home (Page 1)**: Customizable One UI clock styles (`Compact`, `Centered`, `Stacked One UI`) and 12h/24h format, Now Bar live activity capsule (media, timers, navigation, calls, calendar, charging), swipe-up for the 18-tile Quick Settings panel (including native Cover Screenshot & Keep Awake), swipe-down for the OS notification shade, double-tap to lock, and a 4-slot frosted dock.
+- **Widgets & App Grid (Pages 2+)**: Interactive `AppWidgetHost` page plus `3×3`, `4×3`, or `4×4` superellipse squircle app pages (including Work Profile, Private Space, and Samsung Dual Messenger apps) with alphabetical scrub tooltips.
+- **Bottom Gesture Bar & Cover Recents**: Primary-pointer-locked navigation strip with system SPY pilfer recovery, velocity flick Home, stationary 260ms hold for Recents (`Auto` native-with-fallback, `Cover Switcher` carousel with Keep-Open app pinning, or `System Only`), and remappable left/right swipes (`Back`, `Recents`, `Last App` quick switch, `Shade`, `Screenshot`, `Home`).
+- **Unlimited App Launching (MultiStar 50-App Bypass)**: Built-in 3-tier launch router (`Shizuku` Binder `IActivityTaskManager` -> built-in `Wireless ADB` TLS 1.3 + SPAKE2+ pairing + `shell,v2:` persistent session -> `Native` `ActivityOptions`) bypasses Samsung Good Lock MultiStar's 50-app cap and unlocks optional fail-safe per-app cover DPI scaling, silent widget bind grants, and IME activation.
 
-Use **Customize** on the inner display to select and reorder dock apps, show or
-hide the dock, choose wallpaper and its crop/fit mode, adjust dim/blur, and tune
-appearance or input settings. Changes are persisted in DataStore and observed
-by the launcher.
-
-Quick Settings reflects WiFi and Bluetooth state, offers flashlight control,
-and adjusts brightness when allowed. Restricted actions can open system
-settings instead of changing a toggle directly.
+Use **Customize** on the inner display to configure Wallpaper, Cover Dock, Samsung One UI 8 Appearance (Samsung Color Palette dynamic wallpaper accents, squircle swatches, clock styles, grid density, corner radius, glassmorphism, lockscreen privacy), and Input / Cover Gestures & Recents. Changes are persisted in DataStore and observed live by the cover launcher.
 
 ### System keyboard and clamshell input engine
 
@@ -179,8 +179,11 @@ accessibility-based text injection.
 ## Validation
 
 ```sh
-# Local JVM / Robolectric tests
-bash gradlew :app:testDebugUnitTest
+# Local JVM / Robolectric unit & Compose UI tests across both modules
+bash gradlew :app:testDebugUnitTest :keyboard-floris:testDebugUnitTest
+
+# Android Lint & debug APK assembly
+bash gradlew :app:lintDebug :app:assembleDebug
 
 # Instrumented UI tests: requires a connected Android device or emulator
 bash gradlew :app:connectedDebugAndroidTest
@@ -214,11 +217,12 @@ module (`:app`) and the extracted clamshell keyboard library module
 (`:keyboard-floris`).
 
 Key architectural subsystems include:
-- **Hinge & Posture Awareness**: Hardware folding postures (`CLOSED`, `HALF_FOLDED` / Flex Mode, `FLAT`) are tracked via Jetpack WindowManager (`androidx.window:window` / `FoldingFeature`), automatically suppressing the cover screen overlay when the device unfolds past 30° to conserve battery and eliminate ghost touches.
+- **Unlimited Cover Launch Engine (MultiStar Bypass)**: 3-tier `CoverLaunchTransportRouter` combining Tier 1 `Shizuku` (`IActivityTaskManager` Binder), Tier 2 built-in `Wireless ADB` (Android Keystore `AES-256-GCM` RSA-2048 vault, TLS 1.3 + BoringSSL Ed25519 `SPAKE2+` pairing, `NsdManager` discovery, pipelined `shell,v2:` session), and Tier 3 `Native` `ActivityOptions` fallback.
+- **Samsung HAL & Hardware Hinge Awareness**: `FoldPostureTracker` fuses hardware `Sensor.TYPE_HINGE_ANGLE` (`0°..180°` with hysteresis, active directly inside `ForegroundService`), Jetpack `WindowInfoTracker` (`FoldingFeature`), and `SamsungCoverHalBridge` (`SemFloatingFeature`, `SemWindowManager.isFolded`, One UI version introspection), paired with `OneUiHaptics` (`VibratorManager` hardware primitives).
 - **Memory-Mapped Vocabulary (mmap)**: Precompiled `BinaryTrieDictionary` uses bit-vector rank indexing over direct memory-mapped byte buffers, reducing heap RAM by ~25–35MB and eliminating GC pauses during predictive text and T9 candidate lookup.
-- **Dynamic Cutout & Ergonomics**: Querying `WindowInsets.displayCutout` dynamically positions the status pills, clock, dock, and app grids away from device-specific camera notches and punch-holes (e.g. Samsung Z Flip folder cutouts and Motorola Razr dual floating punch-holes).
-- **Third-Party Widget Hosting**: Scoped `AppWidgetHost` container enables users to host external widgets (weather, calendar, smart home) on a dedicated pager tile. Battery drain is eliminated by strictly coupling `startListening()` and `stopListening()` to overlay visibility.
-- **Unified Namespaces**: Clean modularization under `com.tyejaedon.coverscreenos.keyboard.*` without legacy bridges.
+- **Dynamic Cutout & One UI 8 Ergonomics**: Continuous superellipse `OneUiSquircleShape`, `WindowInsets.displayCutout` camera avoidance, primary-pointer-locked `BottomBarGestureRecognizer`, bidirectional sandboxed notification dismissal with OS snooze and `RemoteInput` inline replies, and `CoverRecentsPanelTile` with Keep-Open app pinning.
+- **Interactive Third-Party Widget Hosting**: Scoped `AppWidgetHost` container hosts external interactive widgets on a dedicated pager tile (`LocalWindowInfo` cover-display sizing, `startListening()`/`stopListening()` coupled to visibility).
+- **Unified Namespaces**: Clean modularization across `:app` and `:keyboard-floris` under `com.tyejaedon.coverscreenos.*`.
 
 New work must follow the [repository protocol](docs/agent-protocol.md): use an
 issue with a milestone, create a descriptive branch before editing, and open a

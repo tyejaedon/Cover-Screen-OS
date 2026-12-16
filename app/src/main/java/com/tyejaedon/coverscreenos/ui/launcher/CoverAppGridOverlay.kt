@@ -89,6 +89,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
+import com.tyejaedon.coverscreenos.datastore.BottomBarHeightPreset
+import com.tyejaedon.coverscreenos.datastore.BottomBarSwipeAction
+import com.tyejaedon.coverscreenos.datastore.CoverClockFormat
+import com.tyejaedon.coverscreenos.datastore.CoverClockStyle
+import com.tyejaedon.coverscreenos.datastore.CoverGridDensity
 import com.tyejaedon.coverscreenos.overlay.CoverBottomGestureBar
 import com.tyejaedon.coverscreenos.ui.launcher.WidgetGridPageTile
 import com.tyejaedon.coverscreenos.ui.launcher.rememberVoiceInputHandle
@@ -187,15 +192,29 @@ fun CoverAppGridOverlay(
     onRequestUnlock: () -> Unit = {},
     onRequestScreenOff: () -> Unit = {},
     onRequestSystemShade: () -> Unit = {},
+    onRequestCoverScreenshot: () -> Unit = {},
+    onQuickSwitchLastApp: () -> Unit = {},
     onOpenCustomize: () -> Unit = {},
     recentAppPackages: List<String> = emptyList(),
+    lockedRecentAppPackages: Set<String> = emptySet(),
     isRecentsVisible: Boolean = false,
     onRequestRecents: () -> Unit = {},
+    onToggleLockRecentApp: (String) -> Unit = {},
     onDismissRecentApp: (String) -> Unit = {},
     onClearAllRecentApps: () -> Unit = {},
     onDismissRecents: () -> Unit = {},
     hideOngoingNotifications: Boolean = true,
     notificationGlassmorphismEnabled: Boolean = false,
+    redactNotificationsOnLockscreen: Boolean = false,
+    clockStyle: CoverClockStyle = CoverClockStyle.COMPACT_LEFT,
+    clockFormat: CoverClockFormat = CoverClockFormat.SYSTEM,
+    appGridDensity: CoverGridDensity = CoverGridDensity.GRID_4X3,
+    showAppLabels: Boolean = true,
+    bottomBarHeightPreset: BottomBarHeightPreset = BottomBarHeightPreset.STANDARD,
+    bottomBarPillVisible: Boolean = true,
+    bottomBarSwipeLeftAction: BottomBarSwipeAction = BottomBarSwipeAction.BACK,
+    bottomBarSwipeRightAction: BottomBarSwipeAction = BottomBarSwipeAction.RECENTS,
+    systemHapticsEnabled: Boolean = true,
     onHideOngoingNotificationsChanged: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -236,11 +255,13 @@ fun CoverAppGridOverlay(
         }
     }
 
-    // Periodic wall-clock and date tickers decoupled from Intent.ACTION_TIME_TICK receivers.
-    // Formatted local time string refreshed every 30s for the lockscreen clock.
-    val timeLabel by produceState(initialValue = currentCoverTime()) {
+    // Periodic wall-clock and date tickers respecting the user's CoverClockFormat preference.
+    val timeLabel by produceState(
+        initialValue = currentCoverTime(context, clockFormat),
+        key1 = clockFormat
+    ) {
         while (true) {
-            value = currentCoverTime()
+            value = currentCoverTime(context, clockFormat)
             delay(30_000L.milliseconds)
         }
     }
@@ -290,9 +311,9 @@ fun CoverAppGridOverlay(
             query = searchQuery
         )
     }
-    // Paginated 12-item (4x3) slices of all apps (never overwritten by search results).
-    val appPages = remember(apps) {
-        if (apps.isEmpty()) listOf(emptyList()) else apps.chunked(APPS_PER_GRID_PAGE)
+    // Paginated slices of all apps sized dynamically to the chosen CoverGridDensity (3x3, 4x3, 4x4).
+    val appPages = remember(apps, appGridDensity) {
+        if (apps.isEmpty()) listOf(emptyList()) else apps.chunked(appGridDensity.appsPerPage)
     }
     // Total pager pages across fixed panels + app grid, and lock-restricted reachable page count.
     val totalPageCount = FIRST_APP_GRID_PAGE_INDEX + appPages.size
@@ -404,15 +425,28 @@ fun CoverAppGridOverlay(
                         onRequestUnlock = onRequestUnlock,
                         onRequestScreenOff = onRequestScreenOff,
                         onRequestSystemShade = onRequestSystemShade,
+                        onRequestCoverScreenshot = onRequestCoverScreenshot,
+                        onQuickSwitchLastApp = onQuickSwitchLastApp,
                         onOpenCustomize = onOpenCustomize,
                         recentApps = recentApps,
+                        lockedRecentAppPackages = lockedRecentAppPackages,
                         isRecentsVisible = isRecentsVisible,
                         onRequestRecents = onRequestRecents,
+                        onToggleLockRecentApp = onToggleLockRecentApp,
                         onDismissRecentApp = onDismissRecentApp,
                         onClearAllRecentApps = onClearAllRecentApps,
                         onDismissRecents = onDismissRecents,
                         hideOngoingNotifications = hideOngoingNotifications,
                         notificationGlassmorphismEnabled = notificationGlassmorphismEnabled,
+                        redactNotificationsOnLockscreen = redactNotificationsOnLockscreen,
+                        clockStyle = clockStyle,
+                        appGridDensity = appGridDensity,
+                        showAppLabels = showAppLabels,
+                        bottomBarHeightPreset = bottomBarHeightPreset,
+                        bottomBarPillVisible = bottomBarPillVisible,
+                        bottomBarSwipeLeftAction = bottomBarSwipeLeftAction,
+                        bottomBarSwipeRightAction = bottomBarSwipeRightAction,
+                        systemHapticsEnabled = systemHapticsEnabled,
                         onHideOngoingNotificationsChanged = onHideOngoingNotificationsChanged,
                         pagerState = pagerState,
                         hazeState = hazeState,
@@ -465,15 +499,28 @@ private fun InteractiveSection(
     onRequestUnlock: () -> Unit,
     onRequestScreenOff: () -> Unit,
     onRequestSystemShade: () -> Unit,
+    onRequestCoverScreenshot: () -> Unit,
+    onQuickSwitchLastApp: () -> Unit,
     onOpenCustomize: () -> Unit,
     recentApps: List<AppModel>,
+    lockedRecentAppPackages: Set<String>,
     isRecentsVisible: Boolean,
     onRequestRecents: () -> Unit,
+    onToggleLockRecentApp: (String) -> Unit,
     onDismissRecentApp: (String) -> Unit,
     onClearAllRecentApps: () -> Unit,
     onDismissRecents: () -> Unit,
     hideOngoingNotifications: Boolean,
     notificationGlassmorphismEnabled: Boolean,
+    redactNotificationsOnLockscreen: Boolean,
+    clockStyle: CoverClockStyle,
+    appGridDensity: CoverGridDensity,
+    showAppLabels: Boolean,
+    bottomBarHeightPreset: BottomBarHeightPreset,
+    bottomBarPillVisible: Boolean,
+    bottomBarSwipeLeftAction: BottomBarSwipeAction,
+    bottomBarSwipeRightAction: BottomBarSwipeAction,
+    systemHapticsEnabled: Boolean,
     onHideOngoingNotificationsChanged: (Boolean) -> Unit,
     pagerState: PagerState,
     hazeState: HazeState,
@@ -507,6 +554,8 @@ private fun InteractiveSection(
     // Modal sheet visibility toggles for the slide-up app search sheet and slide-down quick settings drawer.
     var isWidgetTileVisible by remember { mutableStateOf(false) }
     var isQuickSettingsVisible by remember { mutableStateOf(false) }
+    // True while the user is actively dragging horizontally on a notification card (locks HorizontalPager).
+    var isNotificationCardSwipeActive by remember { mutableStateOf(false) }
     // Live activity aggregation for the One UI 7 Now Bar (lockscreen pill + unlocked status mini-pill).
     val upcomingCalendarEvent = com.tyejaedon.coverscreenos.notifications.rememberUpcomingCalendarEvent()
     val nowBarActivities = remember(notifications, batteryStatus, upcomingCalendarEvent) {
@@ -691,14 +740,14 @@ private fun InteractiveSection(
         "No apps match \"$searchQuery\""
     }
 
-    // Intercept unconsumed downward drags to open the system notification shade, and intercept
+    // Intercept unconsumed downward drags to open the system notification shade, unconsumed upward
+    // drags on the lock page to open Quick Settings (even over the scrollable clock column), and
     // forward horizontal swipes on the locked home page to trigger unlock without revealing apps.
     val systemShadeNestedScrollConnection = remember(quickSettingsSwipeThresholdPx, lockedSwipeThresholdPx) {
         object : NestedScrollConnection {
-            // Accumulated downward drag and one-shot guard preventing duplicate shade launches per gesture.
             private var unconsumedDownwardDrag = 0f
+            private var unconsumedUpwardDrag = 0f
             private var triggered = false
-            // Forward horizontal swipe distance on the locked page and release flag to invoke unlock.
             private var lockedForwardDrag = 0f
             private var pendingUnlockOnRelease = false
 
@@ -723,7 +772,6 @@ private fun InteractiveSection(
                     if (lockedForwardDrag >= lockedSwipeThresholdPx) {
                         pendingUnlockOnRelease = true
                     }
-                    // Consume forward swipe on Lock page while locked so Widgets/Apps never peek.
                     return Offset(available.x, 0f)
                 } else if (available.x > 0f) {
                     lockedForwardDrag = 0f
@@ -741,6 +789,7 @@ private fun InteractiveSection(
                     return Offset.Zero
                 }
                 if (available.y > 0f) {
+                    unconsumedUpwardDrag = 0f
                     unconsumedDownwardDrag += available.y
                     if (!triggered && unconsumedDownwardDrag >= quickSettingsSwipeThresholdPx) {
                         triggered = true
@@ -748,6 +797,14 @@ private fun InteractiveSection(
                     }
                 } else if (available.y < 0f) {
                     unconsumedDownwardDrag = 0f
+                    if (pagerState.currentPage == LOCK_PAGER_PAGE_INDEX) {
+                        unconsumedUpwardDrag += -available.y
+                        if (!triggered && unconsumedUpwardDrag >= quickSettingsSwipeThresholdPx) {
+                            triggered = true
+                            dismissSearchInput()
+                            isQuickSettingsVisible = true
+                        }
+                    }
                 }
                 return Offset.Zero
             }
@@ -766,6 +823,7 @@ private fun InteractiveSection(
                     latestOnRequestUnlock()
                 }
                 unconsumedDownwardDrag = 0f
+                unconsumedUpwardDrag = 0f
                 triggered = false
                 lockedForwardDrag = 0f
                 pendingUnlockOnRelease = false
@@ -774,6 +832,7 @@ private fun InteractiveSection(
 
             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
                 unconsumedDownwardDrag = 0f
+                unconsumedUpwardDrag = 0f
                 triggered = false
                 lockedForwardDrag = 0f
                 pendingUnlockOnRelease = false
@@ -804,10 +863,16 @@ private fun InteractiveSection(
                     modifier = Modifier
                         .fillMaxSize()
                         .testTag(CoverSearchUiTestTags.OVERLAY_PAGER),
-                    userScrollEnabled = !isWidgetTileVisible && !isQuickSettingsVisible && !isRecentsVisible,
+                    userScrollEnabled = !isWidgetTileVisible &&
+                        !isQuickSettingsVisible &&
+                        !isRecentsVisible &&
+                        !isNotificationCardSwipeActive,
                     pageSpacing = 10.dp,
                     beyondViewportPageCount = 0
                 ) { pageIndex ->
+                    val hasTopNowPill = !isDeviceLocked &&
+                        pageIndex >= WIDGET_HOST_PAGE_INDEX &&
+                        nowBarActivities.isNotEmpty()
                     Box(modifier = Modifier.fillMaxSize()) {
                         when (pageIndex) {
                             NOTIFICATION_PANEL_PAGE_INDEX -> {
@@ -824,6 +889,16 @@ private fun InteractiveSection(
                                     useGlassmorphism = notificationGlassmorphismEnabled,
                                     hideOngoingNotifications = hideOngoingNotifications,
                                     onToggleHideOngoing = onHideOngoingNotificationsChanged,
+                                    isDeviceLocked = isDeviceLocked,
+                                    redactOnLockscreen = redactNotificationsOnLockscreen,
+                                    hapticsEnabled = systemHapticsEnabled,
+                                    onCardGestureActiveChanged = { active ->
+                                        isNotificationCardSwipeActive = active
+                                    },
+                                    onRequestUnlock = {
+                                        dismissSearchInput()
+                                        onRequestUnlock()
+                                    },
                                     modifier = Modifier.fillMaxSize()
                                 )
                             }
@@ -909,6 +984,8 @@ private fun InteractiveSection(
                                             dismissSearchInput()
                                             onRequestUnlock()
                                         },
+                                        clockStyle = clockStyle,
+                                        hazeState = hazeState,
                                         modifier = Modifier.fillMaxSize()
                                     )
                                 }
@@ -929,7 +1006,9 @@ private fun InteractiveSection(
                                         )
                                     },
                                     hazeState = hazeState,
-                                    modifier = Modifier.fillMaxSize()
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(top = if (hasTopNowPill) 34.dp else 0.dp)
                                 )
                             }
                             else -> {
@@ -944,6 +1023,9 @@ private fun InteractiveSection(
                                         onAppSelected(app)
                                     },
                                     hazeState = hazeState,
+                                    gridDensity = appGridDensity,
+                                    showAppLabels = showAppLabels,
+                                    topClearancePaddingDp = if (hasTopNowPill) 40 else 14,
                                     modifier = Modifier.fillMaxSize()
                                 )
                             }
@@ -1049,29 +1131,29 @@ private fun InteractiveSection(
                     )
                 }
 
-                // Cover-Screen-OS custom Recents carousel is disabled for now in favor of native system Recents.
-                if (false) {
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = isRecentsVisible && !isDeviceLocked,
-                        enter = slideInVertically(initialOffsetY = { fullHeight -> fullHeight }) + fadeIn(),
-                        exit = slideOutVertically(targetOffsetY = { fullHeight -> fullHeight }) + fadeOut(),
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = isRecentsVisible && !isDeviceLocked,
+                    enter = slideInVertically(initialOffsetY = { fullHeight -> fullHeight }) + fadeIn(),
+                    exit = slideOutVertically(targetOffsetY = { fullHeight -> fullHeight }) + fadeOut(),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    CoverRecentsPanelTile(
+                        recentApps = recentApps,
+                        notifications = notifications,
+                        lockedPackages = lockedRecentAppPackages,
+                        onToggleLockApp = onToggleLockRecentApp,
+                        hapticsEnabled = systemHapticsEnabled,
+                        onAppSelected = { app ->
+                            onDismissRecents()
+                            dismissSearchInput()
+                            onAppSelected(app)
+                        },
+                        onDismissApp = onDismissRecentApp,
+                        onClearAll = onClearAllRecentApps,
+                        onDismissPanel = onDismissRecents,
+                        hazeState = hazeState,
                         modifier = Modifier.fillMaxSize()
-                    ) {
-                        CoverRecentsPanelTile(
-                            recentApps = recentApps,
-                            notifications = notifications,
-                            onAppSelected = { app ->
-                                onDismissRecents()
-                                dismissSearchInput()
-                                onAppSelected(app)
-                            },
-                            onDismissApp = onDismissRecentApp,
-                            onClearAll = onClearAllRecentApps,
-                            onDismissPanel = onDismissRecents,
-                            hazeState = hazeState,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
+                    )
                 }
 
                 GridPageLetterTooltip(
@@ -1148,37 +1230,67 @@ private fun InteractiveSection(
                 )
             }
             if (!isDeviceLocked) {
+                fun closeAnyModalOrGoLock(): Boolean {
+                    return when {
+                        expandedNowBarActivityId != null -> {
+                            expandedNowBarActivityId = null
+                            true
+                        }
+                        isQuickSettingsVisible -> {
+                            closeQuickSettings()
+                            true
+                        }
+                        isWidgetTileVisible -> {
+                            returnToLockscreenFromWidgetTile()
+                            true
+                        }
+                        isRecentsVisible -> {
+                            onDismissRecents()
+                            true
+                        }
+                        else -> false
+                    }
+                }
+                fun executeLauncherBottomBarAction(action: BottomBarSwipeAction) {
+                    when (action) {
+                        BottomBarSwipeAction.BACK -> {
+                            if (!closeAnyModalOrGoLock() && pagerState.currentPage != LOCK_PAGER_PAGE_INDEX) {
+                                uiScope.launch { pagerState.animateScrollToPage(LOCK_PAGER_PAGE_INDEX) }
+                            }
+                        }
+                        BottomBarSwipeAction.RECENTS -> {
+                            expandedNowBarActivityId = null
+                            if (isQuickSettingsVisible) closeQuickSettings()
+                            if (isWidgetTileVisible) returnToLockscreenFromWidgetTile()
+                            if (!isRecentsVisible) onRequestRecents()
+                        }
+                        BottomBarSwipeAction.QUICK_SWITCH_LAST_APP -> {
+                            closeAnyModalOrGoLock()
+                            onQuickSwitchLastApp()
+                        }
+                        BottomBarSwipeAction.NOTIFICATIONS -> {
+                            closeAnyModalOrGoLock()
+                            onRequestSystemShade()
+                        }
+                        BottomBarSwipeAction.SCREENSHOT -> {
+                            onRequestCoverScreenshot()
+                        }
+                        BottomBarSwipeAction.HOME -> {
+                            if (!closeAnyModalOrGoLock()) {
+                                uiScope.launch { pagerState.animateScrollToPage(LOCK_PAGER_PAGE_INDEX) }
+                            }
+                        }
+                    }
+                }
                 CoverBottomGestureBar(
-                    onHomeGesture = {
-                        when {
-                            expandedNowBarActivityId != null -> expandedNowBarActivityId = null
-                            isQuickSettingsVisible -> closeQuickSettings()
-                            isWidgetTileVisible -> returnToLockscreenFromWidgetTile()
-                            isRecentsVisible -> onDismissRecents()
-                            else -> uiScope.launch {
-                                pagerState.animateScrollToPage(LOCK_PAGER_PAGE_INDEX)
-                            }
-                        }
-                    },
-                    onRecentsGesture = {
-                        if (expandedNowBarActivityId != null) expandedNowBarActivityId = null
-                        if (isQuickSettingsVisible) closeQuickSettings()
-                        if (isWidgetTileVisible) returnToLockscreenFromWidgetTile()
-                        if (!isRecentsVisible) {
-                            onRequestRecents()
-                        }
-                    },
-                    onBackGesture = {
-                        when {
-                            expandedNowBarActivityId != null -> expandedNowBarActivityId = null
-                            isQuickSettingsVisible -> closeQuickSettings()
-                            isWidgetTileVisible -> returnToLockscreenFromWidgetTile()
-                            isRecentsVisible -> onDismissRecents()
-                            pagerState.currentPage != LOCK_PAGER_PAGE_INDEX -> uiScope.launch {
-                                pagerState.animateScrollToPage(LOCK_PAGER_PAGE_INDEX)
-                            }
-                        }
-                    },
+                    onHomeGesture = { executeLauncherBottomBarAction(BottomBarSwipeAction.HOME) },
+                    onRecentsGesture = { executeLauncherBottomBarAction(BottomBarSwipeAction.RECENTS) },
+                    onBackGesture = { executeLauncherBottomBarAction(BottomBarSwipeAction.BACK) },
+                    barHeight = bottomBarHeightPreset.heightDp.dp,
+                    pillVisible = bottomBarPillVisible,
+                    hapticsEnabled = systemHapticsEnabled,
+                    onSwipeLeft = { executeLauncherBottomBarAction(bottomBarSwipeLeftAction) },
+                    onSwipeRight = { executeLauncherBottomBarAction(bottomBarSwipeRightAction) },
                     modifier = Modifier.padding(bottom = 4.dp)
                 )
             }

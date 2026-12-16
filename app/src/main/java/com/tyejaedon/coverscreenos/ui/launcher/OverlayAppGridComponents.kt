@@ -50,6 +50,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.tyejaedon.coverscreenos.datastore.CoverGridDensity
 import com.tyejaedon.coverscreenos.models.AppModel
 import com.tyejaedon.coverscreenos.ui.theme.CoverOSTextStyles
 import com.tyejaedon.coverscreenos.ui.theme.LocalCoverOverlayAccent
@@ -104,19 +105,30 @@ internal fun AppGridPageTile(
     emptyStateLabel: String = "No launchable apps",
     onAppSelected: (AppModel) -> Unit,
     modifier: Modifier = Modifier,
-    hazeState: HazeState? = null
+    hazeState: HazeState? = null,
+    gridDensity: CoverGridDensity = CoverGridDensity.GRID_4X3,
+    showAppLabels: Boolean = true,
+    topClearancePaddingDp: Int = 14
 ) {
+    val columns = gridDensity.columns
+    val appsPerPage = gridDensity.appsPerPage
+    val contentPadding = PaddingValues(
+        start = 6.dp,
+        top = topClearancePaddingDp.dp,
+        end = 6.dp,
+        bottom = 2.dp
+    )
     if (deferHydration) {
         LazyVerticalGrid(
-            columns = GridCells.Fixed(GRID_COLUMNS),
+            columns = GridCells.Fixed(columns),
             modifier = modifier,
-            contentPadding = GRID_CONTENT_PADDING,
+            contentPadding = contentPadding,
             userScrollEnabled = false,
             horizontalArrangement = Arrangement.spacedBy(GRID_TILE_GAP),
             verticalArrangement = Arrangement.spacedBy(GRID_TILE_GAP)
         ) {
-            repeat(APPS_PER_GRID_PAGE) {
-                item { AppGridPlaceholderTile() }
+            repeat(appsPerPage) {
+                item { AppGridPlaceholderTile(gridDensity = gridDensity) }
             }
         }
         return
@@ -133,16 +145,15 @@ internal fun AppGridPageTile(
         return
     }
 
-    // Pad remaining grid cells with nulls so partial final pages keep uniform 4x3 tile geometry.
-    val displaySlots = remember(apps) {
-        val placeholderCount = (APPS_PER_GRID_PAGE - apps.size).coerceAtLeast(0)
+    val displaySlots = remember(apps, appsPerPage) {
+        val placeholderCount = (appsPerPage - apps.size).coerceAtLeast(0)
         apps.map { it as AppModel? } + List(placeholderCount) { null }
     }
 
     LazyVerticalGrid(
-        columns = GridCells.Fixed(GRID_COLUMNS),
+        columns = GridCells.Fixed(columns),
         modifier = modifier,
-        contentPadding = GRID_CONTENT_PADDING,
+        contentPadding = contentPadding,
         userScrollEnabled = false,
         horizontalArrangement = Arrangement.spacedBy(GRID_TILE_GAP),
         verticalArrangement = Arrangement.spacedBy(GRID_TILE_GAP)
@@ -152,12 +163,14 @@ internal fun AppGridPageTile(
             key = { index, app -> app?.packageName ?: "placeholder_$index" }
         ) { _, app ->
             if (app == null) {
-                AppGridPlaceholderTile()
+                AppGridPlaceholderTile(gridDensity = gridDensity)
             } else {
                 AppGridTile(
                     app = app,
                     onClick = { onAppSelected(app) },
-                    hazeState = hazeState
+                    hazeState = hazeState,
+                    gridDensity = gridDensity,
+                    showLabel = showAppLabels
                 )
             }
         }
@@ -387,25 +400,22 @@ internal fun OneUiDockRow(
     onAppSelected: (AppModel) -> Unit,
     modifier: Modifier = Modifier,
     slotFourAllApps: Boolean = false,
-    onOpenAllApps: () -> Unit = {}
+    onOpenAllApps: () -> Unit = {},
+    hazeState: HazeState? = null
 ) {
-    // Pill shape: fully rounded regardless of measured height, matching One UI's dock pill
-    // rather than one of the fixed canonical panel radii (a dock is not a "panel").
     val pillShape = RoundedCornerShape(percent = 50)
 
     Row(
         modifier = modifier
             .fillMaxWidth(0.9f)
             .height(76.dp)
-            .oneUiPanel(shape = pillShape)
+            .oneUiPanel(shape = pillShape, hazeState = hazeState)
             .coverScreenPadding(horizontal = 12.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically
     ) {
         repeat(DOCK_SLOT_COUNT) { index ->
-            // App pinned to this dock slot (null if empty or overridden by the All Apps shortcut).
             val app = dockSlots.getOrNull(index)
-            // Overrides slot 4 as a dedicated "All apps" button when enabled in launcher preferences.
             val isAllApps = index == DOCK_SLOT_COUNT - 1 && slotFourAllApps
             val isSlotEnabled = isAllApps || app != null
 
@@ -414,7 +424,7 @@ internal fun OneUiDockRow(
                     .weight(1f)
                     .height(56.dp)
                     .coverMinimumTouchTarget()
-                    .oneUiIconSquircle(14.dp)
+                    .oneUiIconSquircle(15.dp)
                     .clickable(enabled = isSlotEnabled) {
                         if (isAllApps) onOpenAllApps() else app?.let(onAppSelected)
                     },
@@ -428,15 +438,14 @@ internal fun OneUiDockRow(
                         textAlign = TextAlign.Center
                     )
                 } else if (app != null) {
-                    val iconBitmap =
-                        rememberPackageIconBitmap(
-                            app.packageName
-                        )
+                    val iconBitmap = rememberPackageIconBitmap(app.packageName)
                     if (iconBitmap != null) {
                         Image(
                             bitmap = iconBitmap,
                             contentDescription = app.name,
-                            modifier = Modifier.size(48.dp)
+                            modifier = Modifier
+                                .size(48.dp)
+                                .oneUiIconSquircle(14.dp)
                         )
                     }
                 }
@@ -445,15 +454,17 @@ internal fun OneUiDockRow(
     }
 }
 
-/**
- * Minimal dot placeholder occupying an unhydrated or trailing empty slot in the 4x3 grid.
- */
 @Composable
-private fun AppGridPlaceholderTile() {
+private fun AppGridPlaceholderTile(gridDensity: CoverGridDensity = CoverGridDensity.GRID_4X3) {
+    val minTileHeight = when (gridDensity) {
+        CoverGridDensity.GRID_3X3 -> 86.dp
+        CoverGridDensity.GRID_4X3 -> 76.dp
+        CoverGridDensity.GRID_4X4 -> 60.dp
+    }
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 76.dp),
+            .heightIn(min = minTileHeight),
         contentAlignment = Alignment.TopCenter
     ) {
         Box(
@@ -468,68 +479,76 @@ private fun AppGridPlaceholderTile() {
 
 /**
  * Individual app launcher cell displaying a cached package icon (`rememberPackageIconBitmap`)
- * and single-line label backed by a translucent pill for contrast over arbitrary wallpapers.
+ * inside a continuous One UI superellipse squircle mask and optional single-line label pill.
  */
 @Composable
 internal fun AppGridTile(
     app: AppModel,
     onClick: () -> Unit,
-    hazeState: HazeState? = null
+    hazeState: HazeState? = null,
+    gridDensity: CoverGridDensity = CoverGridDensity.GRID_4X3,
+    showLabel: Boolean = true
 ) {
     val hapticFeedback = LocalHapticFeedback.current
-    // Remembered package icon decoded from the in-memory/disk thumbnail cache (null until loaded).
-    val iconBitmap =
-        rememberPackageIconBitmap(app.packageName)
+    val iconBitmap = rememberPackageIconBitmap(app.packageName)
+    val (minTileHeight, boxSize, iconSize, squircleRadius) = when (gridDensity) {
+        CoverGridDensity.GRID_3X3 -> listOf(86.dp, 58.dp, 54.dp, 16.dp)
+        CoverGridDensity.GRID_4X3 -> listOf(76.dp, 48.dp, 44.dp, 13.dp)
+        CoverGridDensity.GRID_4X4 -> listOf(58.dp, 42.dp, 38.dp, 11.dp)
+    }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 76.dp)
+            .heightIn(min = if (showLabel) minTileHeight else boxSize + 8.dp)
             .coverMinimumTouchTarget()
             .clickable {
                 hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onClick()
-            }
+            },
+        contentAlignment = Alignment.Center
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .coverScreenPadding(horizontal = 2.dp, vertical = 4.dp),
+                .coverScreenPadding(horizontal = 2.dp, vertical = if (gridDensity == CoverGridDensity.GRID_4X4) 2.dp else 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(if (gridDensity == CoverGridDensity.GRID_4X4) 2.dp else 4.dp)
         ) {
             Box(
-                modifier = Modifier.size(48.dp),
+                modifier = Modifier.size(boxSize),
                 contentAlignment = Alignment.Center
             ) {
                 if (iconBitmap != null) {
                     Image(
                         bitmap = iconBitmap,
                         contentDescription = app.name,
-                        modifier = Modifier.size(44.dp)
+                        modifier = Modifier
+                            .size(iconSize)
+                            .oneUiIconSquircle(squircleRadius)
                     )
                 }
             }
 
-            // Translucent pill behind the label so the package name stays legible
-            // over any wallpaper without spawning a separate Haze blur pass per tile.
-            val labelBackdrop = Modifier.background(
-                color = Color.Black.copy(alpha = 0.52f),
-                shape = RoundedCornerShape(CoverOneUITokens.radiusChip)
-            )
+            if (showLabel) {
+                val labelBackdrop = Modifier.background(
+                    color = Color.Black.copy(alpha = 0.52f),
+                    shape = RoundedCornerShape(CoverOneUITokens.radiusChip)
+                )
 
-            Text(
-                text = app.name,
-                style = CoverOSTextStyles.AppLabelText,
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .wrapContentWidth()
-                    .then(labelBackdrop)
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
-            )
+                Text(
+                    text = app.name,
+                    style = CoverOSTextStyles.AppLabelText,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .wrapContentWidth()
+                        .then(labelBackdrop)
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
         }
     }
 }

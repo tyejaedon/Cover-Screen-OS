@@ -7,9 +7,15 @@ package com.tyejaedon.coverscreenos.notifications
 internal object CallPackageMatchers {
     // Exact package IDs for popular standalone dialer and VoIP apps that surface full-screen call alerts.
     private val INCOMING_CALL_EXACT_PACKAGES = setOf(
+        "com.samsung.android.dialer",
         "com.google.android.dialer",
         "com.whatsapp",
-        "com.whatsapp.w4b"
+        "com.whatsapp.w4b",
+        "org.telegram.messenger",
+        "org.thoughtcrime.securesms",
+        "com.discord",
+        "com.facebook.orca",
+        "com.google.android.apps.tachyon"
     )
 
     // System/OEM telecom and InCallUI package prefixes that may append subpackage suffixes on some ROMs.
