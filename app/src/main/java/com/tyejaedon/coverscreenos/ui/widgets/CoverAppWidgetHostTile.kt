@@ -8,6 +8,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,6 +24,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Widgets
@@ -38,9 +40,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -157,11 +159,13 @@ fun CoverAppWidgetHostTile(
                 }
             }
         } else {
-            val configuration = LocalConfiguration.current
-            // Usable grid width in dp (screen width minus 12dp left/right padding), floored at 180dp so columns stay legible.
-            val availableWidthDp = (configuration.screenWidthDp - 24).coerceAtLeast(180)
-            // Height cap (~68% of cover screen) so a single tall widget never pushes all others off-screen.
-            val maxSlotHeightDp = (configuration.screenHeightDp * 0.68f)
+            val containerSize = LocalWindowInfo.current.containerSize
+            val windowWidthDp = with(density) { containerSize.width.toDp().value }.roundToInt()
+            val windowHeightDp = with(density) { containerSize.height.toDp().value }.roundToInt()
+            // Usable grid width in dp (container width minus 12dp left/right padding), floored at 180dp so columns stay legible.
+            val availableWidthDp = (windowWidthDp - 24).coerceAtLeast(180)
+            // Height cap (~68% of cover container) so a single tall widget never pushes all others off-screen.
+            val maxSlotHeightDp = (windowHeightDp * 0.68f)
                 .roundToInt()
                 .coerceIn(160, WIDGET_DEFAULT_MAX_HEIGHT_DP)
             // Compose shape and matching native pixel radius for clipping both the card and inner RemoteViews.
@@ -260,32 +264,40 @@ fun CoverAppWidgetHostTile(
                                     )
                                 }
 
-                                // Intercept widget taps in Compose so CoverOS hides the overlay and
-                                // launches the widget's owning app on the cover display via CoverAppLauncher,
-                                // while still yielding to parent verticalScroll and the delete button above.
-                                if (widgetPackageName != null) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .clickable(onClickLabel = "Open app") {
-                                                onLaunchWidgetApp(widgetPackageName)
-                                            }
-                                    )
-                                }
-
-                                IconButton(
-                                    onClick = { onRemoveWidget(widgetId) },
+                                // Top-end action controls: widgets remain directly interactive via AndroidView,
+                                // while an unobtrusive pill offers app launch and widget removal.
+                                Row(
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
-                                        .size(32.dp)
                                         .padding(4.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color.Black.copy(alpha = 0.45f)),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Delete,
-                                        contentDescription = "Remove Widget",
-                                        tint = Color.White.copy(alpha = 0.55f),
-                                        modifier = Modifier.size(16.dp)
-                                    )
+                                    if (widgetPackageName != null) {
+                                        IconButton(
+                                            onClick = { onLaunchWidgetApp(widgetPackageName) },
+                                            modifier = Modifier.size(30.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                                contentDescription = "Open app",
+                                                tint = Color.White.copy(alpha = 0.8f),
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = { onRemoveWidget(widgetId) },
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Delete,
+                                            contentDescription = "Remove Widget",
+                                            tint = Color.White.copy(alpha = 0.75f),
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
                                 }
                             }
                         }

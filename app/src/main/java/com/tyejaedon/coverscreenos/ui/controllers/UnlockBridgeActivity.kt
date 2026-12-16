@@ -16,7 +16,39 @@ import androidx.annotation.VisibleForTesting
 import androidx.fragment.app.FragmentActivity
 import com.tyejaedon.coverscreenos.overlay.ForegroundService
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+
+/** In-memory holder staging non-launcher [Intent] targets for [UnlockBridgeActivity] across lock prompts. */
+internal object PendingUnlockIntentStore {
+    private val stagedLock = Any()
+    private var stagedPackage: String? = null
+    private var stagedIntent: Intent? = null
+
+    fun stage(packageName: String?, intent: Intent) {
+        synchronized(stagedLock) {
+            stagedPackage = packageName
+            stagedIntent = runCatching { Intent(intent) }.getOrDefault(intent)
+        }
+    }
+
+    fun consumeIfMatching(packageName: String?): Intent? {
+        synchronized(stagedLock) {
+            val intent = stagedIntent ?: return null
+            if (stagedPackage != packageName) return null
+            stagedPackage = null
+            stagedIntent = null
+            return intent
+        }
+    }
+
+    fun clear() {
+        synchronized(stagedLock) {
+            stagedPackage = null
+            stagedIntent = null
+        }
+    }
+}
 
 /**
  * Transparent bridge [FragmentActivity] responsible for unlocking a secure keyguard from the
@@ -72,6 +104,28 @@ class UnlockBridgeActivity : FragmentActivity() {
         @Volatile
         private var requestStartedAtElapsedMs: Long = 0L
 
+        // In-memory store preserving non-launcher Intent payloads (widgets, customize, QS settings) across unlock.
+        private val pendingIntentPayloads = ConcurrentHashMap<String, Intent>()
+
+        /**
+         * Shows the system unlock prompt on the resolved cover display and resumes [targetIntent]
+         * on unlock instead of falling back to the package's default launcher activity.
+         */
+        @Synchronized
+        fun startUnlockRequestForIntent(
+            context: Context,
+            targetIntent: Intent,
+            packageName: String?,
+            displayId: Int?
+        ): Boolean {
+            return startUnlockRequestInternal(
+                context = context,
+                packageName = packageName,
+                targetIntent = Intent(targetIntent),
+                displayId = displayId
+            )
+        }
+
         /**
          * Shows the system unlock prompt on the resolved cover display. When [packageName] is set,
          * that app is opened after a successful unlock; when it is null, the device is only unlocked.
@@ -81,6 +135,22 @@ class UnlockBridgeActivity : FragmentActivity() {
          */
         @Synchronized
         fun startUnlockRequest(context: Context, packageName: String?, displayId: Int?): Boolean {
+            return startUnlockRequestInternal(
+                context = context,
+                packageName = packageName,
+                targetIntent = null,
+                displayId = displayId
+            )
+        }
+
+        @Synchronized
+        private fun startUnlockRequestInternal(
+            context: Context,
+            packageName: String?,
+            targetIntent: Intent?,
+            displayId: Int?
+        ): Boolean {
+            val resolvedTargetIntent = targetIntent ?: PendingUnlockIntentStore.consumeIfMatching(packageName)
             val nowElapsedMs = SystemClock.elapsedRealtime()
             if (requestInProgress) {
                 val elapsedSinceStartMs = (nowElapsedMs - requestStartedAtElapsedMs).coerceAtLeast(0L)
@@ -90,13 +160,15 @@ class UnlockBridgeActivity : FragmentActivity() {
                 }
                 Log.w(LOG_TAG, "Resetting stale in-progress unlock request after ${elapsedSinceStartMs}ms")
                 requestInProgress = false
+                pendingIntentPayloads.clear()
             }
 
             requestInProgress = true
             requestStartedAtElapsedMs = nowElapsedMs
-            // Resolve onto the same display the launch was requested for (the cover display,
-            // not necessarily the context's own display) so the biometric prompt surfaces where
-            // the user actually tapped.
+            val requestId = UUID.randomUUID().toString()
+            if (resolvedTargetIntent != null) {
+                pendingIntentPayloads[requestId] = resolvedTargetIntent
+            }
             val launchDisplayId = CoverAppLauncher.resolveLaunchDisplayId(context = context, displayId = displayId)
             val launchIntent = Intent(context, UnlockBridgeActivity::class.java).apply {
                 addFlags(
@@ -105,8 +177,8 @@ class UnlockBridgeActivity : FragmentActivity() {
                         Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
                 )
                 packageName?.let { putExtra(EXTRA_PACKAGE_NAME, it) }
-                putExtra(EXTRA_DISPLAY_ID, displayId ?: Display.INVALID_DISPLAY)
-                putExtra(EXTRA_REQUEST_ID, UUID.randomUUID().toString())
+                putExtra(EXTRA_DISPLAY_ID, launchDisplayId)
+                putExtra(EXTRA_REQUEST_ID, requestId)
                 putExtra(EXTRA_REQUEST_ELAPSED_MS, SystemClock.elapsedRealtime())
             }
             val launchOptions = ActivityOptions.makeBasic().apply {
@@ -114,12 +186,6 @@ class UnlockBridgeActivity : FragmentActivity() {
             }.toBundle()
 
             val started = runCatching {
-                // `context` here is frequently a Service's applicationContext (ForegroundService,
-                // CoverNotificationListenerService), which is background-activity-launch (BAL)
-                // restricted on modern Android: a plain startActivity call can be silently
-                // dropped while the device is locked and the app has no visible foreground UI.
-                // Route through the same BAL-exempt accessibility-service channel CoverAppLauncher
-                // uses for ordinary app launches so the unlock prompt reliably appears.
                 CoverAppLauncher.dispatchActivityStartBalExempt(
                     context = context,
                     launchIntent = launchIntent,
@@ -133,6 +199,7 @@ class UnlockBridgeActivity : FragmentActivity() {
             }
 
             if (!started) {
+                pendingIntentPayloads.remove(requestId)
                 clearRequestInProgress()
             }
 
@@ -354,8 +421,23 @@ class UnlockBridgeActivity : FragmentActivity() {
         }
     }
 
-    /** Launches [UnlockLaunchRequest.packageName] onto its target display once unlocked. */
+    /** Launches the deferred [Intent] or [UnlockLaunchRequest.packageName] onto its target display once unlocked. */
     private fun dispatchLaunchAfterUnlock(request: UnlockLaunchRequest) {
+        val deferredIntent = pendingIntentPayloads.remove(request.requestId)
+        if (deferredIntent != null) {
+            val launched = CoverAppLauncher.launchIntentOnDisplay(
+                context = this,
+                intent = deferredIntent,
+                displayId = request.displayId,
+                skipUnlockChallenge = true,
+                suppressOverlayViaService = true
+            )
+            if (!launched) {
+                Log.w(LOG_TAG, "Intent launch failed after unlock requestId=${request.requestId}")
+            }
+            return
+        }
+
         val packageName = request.packageName
         if (packageName == null) {
             Log.d(LOG_TAG, "Unlock-only request completed requestId=${request.requestId}")
@@ -478,9 +560,10 @@ class UnlockBridgeActivity : FragmentActivity() {
         // For unlock-only flows, release the overlay suppression before tearing down the bridge
         // task so the cover launcher overlay reclaims Display 1 immediately rather than exposing
         // any stale activity underneath.
-        if (unlockRequest?.packageName == null) {
+        if (unlockRequest?.packageName == null && pendingIntentPayloads[unlockRequest?.requestId] == null) {
             releaseUnlockPromptIfNeeded()
         }
+        unlockRequest?.requestId?.let { pendingIntentPayloads.remove(it) }
 
         runCatching { finishAndRemoveTask() }
             .onFailure { finish() }

@@ -39,13 +39,19 @@ class CoverDisplayHelper(private val context: Context) {
     }
 
     // Active broadcast listener catching screen-lock and unlock events from Android.
+    @Volatile
     private var lockStatusReceiver: LockStatusReceiver? = null
 
     // Tracks whether lockStatusReceiver is currently registered so stopping monitoring stays safe and idempotent.
+    @Volatile
     private var isLockStatusReceiverRegistered = false
 
+    // Tracks whether the device screen is interactive so background lock polling pauses while asleep.
+    @Volatile
+    private var isScreenInteractive = true
+
     // Main-thread scheduler used to run the 10-second fallback lock-status check.
-    private val mainHandler: Handler by lazy(LazyThreadSafetyMode.NONE) {
+    private val mainHandler: Handler by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         Handler(Looper.getMainLooper())
     }
 
@@ -96,15 +102,31 @@ class CoverDisplayHelper(private val context: Context) {
      * @return a usable secondary display, or null when none is available.
      */
     fun getCoverDisplay(): Display? {
-        // Prefer active presentation displays first (DisplayManager.DISPLAY_CATEGORY_PRESENTATION
-        // filters for displays tagged with Display.FLAG_PRESENTATION, commonly used for cover/secondary panels).
         val presentationDisplays = displayManager.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)
-        presentationDisplays.firstOrNull { it.isUsableCoverDisplay() }?.let { return it }
+            .filter { it.isUsableCoverDisplay() }
+        pickPreferredCoverDisplay(presentationDisplays)?.let { return it }
 
-        // Fallback to any active, valid non-default display across all DisplayManager logical displays.
-        return displayManager.displays.firstOrNull { display ->
-            display.isUsableCoverDisplay()
-        }
+        val allDisplays = displayManager.displays.filter { it.isUsableCoverDisplay() }
+        return pickPreferredCoverDisplay(allDisplays)
+    }
+
+    /**
+     * Prefers built-in/non-private panels over virtual, cast, or external presentation displays
+     * while remaining compatible with minimal [Display] doubles in unit tests.
+     */
+    private fun pickPreferredCoverDisplay(candidates: List<Display>): Display? {
+        if (candidates.isEmpty()) return null
+        return candidates.firstOrNull { display ->
+            val flags = runCatching { display.flags }.getOrDefault(0)
+            val name = runCatching { display.name }.getOrNull().orEmpty().lowercase()
+            val isPrivate = (flags and Display.FLAG_PRIVATE) != 0
+            val looksExternalOrVirtual = name.contains("virtual") ||
+                name.contains("cast") ||
+                name.contains("miracast") ||
+                name.contains("hdmi") ||
+                name.contains("dex")
+            !isPrivate && !looksExternalOrVirtual
+        } ?: candidates.firstOrNull()
     }
 
     /** Returns the [Display.getDisplayId] of the active usable cover display, or null if none is ready. */
@@ -116,6 +138,7 @@ class CoverDisplayHelper(private val context: Context) {
      * Registers [LockStatusReceiver] (non-exported) and starts low-frequency fallback polling
      * so [isDeviceLocked] stays synchronized with system keyguard changes.
      */
+    @Synchronized
     fun startLockStatusMonitoring() {
         if (isLockStatusReceiverRegistered) {
             _isDeviceLocked.value = LockStatusReceiver.currentLockStatus(context)
@@ -135,10 +158,13 @@ class CoverDisplayHelper(private val context: Context) {
 
         lockStatusReceiver = receiver
         isLockStatusReceiverRegistered = true
-        startLockStatusPolling()
+        if (isScreenInteractive) {
+            startLockStatusPolling()
+        }
     }
 
     /** Unregisters [LockStatusReceiver] and stops the fallback polling runnable if active. */
+    @Synchronized
     fun stopLockStatusMonitoring() {
         if (!isLockStatusReceiverRegistered) return
 
@@ -152,6 +178,19 @@ class CoverDisplayHelper(private val context: Context) {
         lockStatusReceiver = null
         isLockStatusReceiverRegistered = false
         stopLockStatusPolling()
+    }
+
+    /** Pauses fallback lock-status polling while the device screen is off to save wakeups. */
+    @Synchronized
+    fun setScreenInteractive(interactive: Boolean) {
+        isScreenInteractive = interactive
+        if (!isLockStatusReceiverRegistered) return
+        if (interactive) {
+            _isDeviceLocked.value = LockStatusReceiver.currentLockStatus(context)
+            startLockStatusPolling()
+        } else {
+            stopLockStatusPolling()
+        }
     }
 
     /** Returns the latest cached keyguard lock state from [isDeviceLocked]. */

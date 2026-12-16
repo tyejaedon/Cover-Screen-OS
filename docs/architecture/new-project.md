@@ -12,9 +12,11 @@ without becoming its default Home app. The inner-display Activity provides
 setup, runtime status, and customization. The cover UI lives in an
 accessibility-owned window, outside the Activity's view tree.
 
-The build has one Android application module, `:app`, with Android 14 (API 34)
-as its minimum SDK and API 37 as its compile/target SDK. Kotlin, Compose,
-coroutines/Flow, DataStore, and Haze provide the app's main building blocks.
+The build comprises two Gradle modules — the primary application module `:app`
+and the extracted clamshell keyboard/NLP library `:keyboard-floris` — with
+Android 14 (API 34) as minimum SDK and API 37 as compile/target SDK. Kotlin,
+Jetpack Compose, coroutines/Flow, DataStore, Android Keystore, Shizuku, built-in
+Wireless ADB (`TLS 1.3` + `SPAKE2+`), and Haze provide the core building blocks.
 
 ## Runtime blueprint
 
@@ -75,22 +77,22 @@ Paths below are relative to `app/src/main/java/com/tyejaedon/coverscreenos/`.
 
 | Component | Responsibility | Source |
 | --- | --- | --- |
-| Inner-display app | Setup, dashboard, nested customization routes, and deep links | `MainActivity.kt`, `ui/appshell/AppShell.kt`, `ui/appshell/HomeRoutes.kt` |
-| Runtime engine | Foreground notification, display/lock monitoring, suppression, recovery, and launch coordination | `services/overlay/ForegroundService.kt` |
-| Display discovery | Prefer usable presentation displays, then other usable non-default displays | `helpers/CoverDisplayHelper.kt` |
-| Launcher handoff | Settings/lock flows, repository, and callbacks passed to the window owner | `services/overlay/LauncherOverlayHost.kt` |
-| Window command bridge | Delegate show, suppress, and remove requests; does not own a view | `services/overlay/OverlayWindowController.kt` |
-| Launcher window owner | Accessibility events, navigation signals, display attachment, and detach on unbind | `services/overlay/CoverAccessibilityService.kt` |
-| Shared Compose surface | Display-scoped window context, ComposeView, lifecycle, saved state, view models, and WindowManager flags | `overlay/surface/CoverComposeSurface.kt` |
-| Cover UI | Pager, dock, media/notification panels, search, and Quick Settings | `ui/launcher/` |
-| App discovery | Query launcher activities, deduplicate/sort apps, and cache scans | `repository/PackageManagerAppScannerRepository.kt` |
-| App routing | Resolve launch activity, set task/display options, dispatch through accessibility where available | `ui/controllers/CoverAppLauncher.kt` |
-| Unlock bridge | Request system keyguard dismissal before protected app launches | `ui/controllers/UnlockBridgeActivity.kt` |
-| Notifications/media | Publish notification models, resolve media art/actions, and signal call state | `services/notifications/CoverNotificationListenerService.kt`, `models/CoverNotificationModel.kt` |
-| Input fallback | Accessibility field tracking and cover input overlay | `overlay/input/CoverScreenInputInjectionEngine.kt` (also defines `CoverInputAccessibilityService`) |
-| System IME | Keyboard bound to the target editor's InputConnection | `ime/CoverT9InputMethodService.kt` |
-| Persistence | Launcher preferences and input telemetry | `datastore/LauncherSettingsStore.kt`, `datastore/InputTelemetryStore.kt` |
-| Startup | Request runtime start after boot or package replacement, subject to readiness | `receivers/BootCompletedReceiver.kt`, `helpers/ForegroundServiceHelper.kt` |
+| Inner-display app | Setup, dashboard, One UI 8 customization routes, and deep links | `MainActivity.kt`, `ui/appshell/AppShell.kt`, `ui/appshell/HomeRoutes.kt` |
+| Runtime engine | Foreground notification, display/hinge/lock monitoring, suppression, recovery, Recents routing, and launch coordination | `overlay/ForegroundService.kt`, `overlay/SystemRecentsMenuController.kt`, `overlay/CoverRecentAppsTracker.kt` |
+| Display & posture HAL | Internal cover display filtering, hardware `TYPE_HINGE_ANGLE` + `WindowInfoTracker` posture tracking, Samsung `Sem*` HAL introspection, and One UI haptics | `helpers/CoverDisplayHelper.kt`, `helpers/FoldPostureTracker.kt`, `samsung/SamsungCoverHalBridge.kt`, `samsung/OneUiHaptics.kt` |
+| Launcher handoff | Settings/lock/recents flows, repository, widget host, and callbacks passed to the window owner | `overlay/LauncherOverlayHost.kt` |
+| Window command bridge | Delegate show, suppress, and remove requests; does not own a view | `overlay/OverlayWindowController.kt` |
+| Launcher window owner | Accessibility events, cover screenshots (`takeScreenshot`), navigation gestures (`CoverBottomGestureBar`), display attachment, and detach on unbind | `overlay/CoverAccessibilityService.kt`, `overlay/CoverBottomGestureBar.kt` |
+| Shared Compose surface | Display-scoped window context, ComposeView, lifecycle, saved state, view models, and WindowManager flags (`FLAG_SECURE`, `FLAG_KEEP_SCREEN_ON`) | `overlay/surface/CoverComposeSurface.kt` |
+| Cover UI & Widgets | One UI 8 pager, squircle app grid, clock styles, Now Bar, notifications, Recents carousel, Quick Settings, search, and `AppWidgetHost` | `ui/launcher/`, `ui/widgets/`, `ui/theme/oneui/` |
+| App discovery | Multi-profile discovery (`LauncherApps` + `UserManager.userProfiles` for Work, Private Space, Dual Messenger) and icon caching | `repository/PackageManagerAppScannerRepository.kt` |
+| Unlimited launch engine | 3-tier MultiStar 50-app bypass (`Shizuku` Binder, built-in `Wireless ADB` TLS 1.3 / SPAKE2+ / `shell,v2:`, `Native` `ActivityOptions`) and fail-safe per-app Cover DPI | `launch/`, `adb/`, `ui/controllers/CoverAppLauncher.kt` |
+| Unlock bridge | Request system keyguard dismissal while preserving full pending `Intent` targets across unlock | `ui/controllers/UnlockBridgeActivity.kt` |
+| Notifications/media | Publish ranked notification models, media transport/seeking, OS snoozing, `RemoteInput` inline replies, lockscreen redaction, and call/alarm signals | `notifications/CoverNotificationListenerService.kt`, `models/CoverNotificationModel.kt` |
+| Input fallback | Accessibility field tracking and cover input overlay | `overlay/input/CoverInputAccessibilityService.kt`, `overlay/input/CoverInputSessionManager.kt` |
+| System IME & Floris | Keyboard bound to the target editor's `InputConnection` backed by `:keyboard-floris` and offline `BinaryTrieDictionary` | `ime/CoverT9InputMethodService.kt`, `:keyboard-floris` |
+| Persistence | Launcher preferences, JSON import/export, and Keystore-encrypted ADB vault | `datastore/LauncherSettingsStore.kt`, `datastore/LauncherSettingsJson.kt`, `adb/AdbKeyVault.kt` |
+| Startup | Request runtime start after credential-unlocked boot or package replacement, subject to readiness | `receivers/BootCompletedReceiver.kt`, `helpers/ForegroundServiceHelper.kt` |
 
 Some files define classes whose Kotlin package differs from their directory
 layout. Use the class declaration and manifest component name when tracing
@@ -105,10 +107,14 @@ It returns `null` if no candidate is usable; it does not choose the default
 display as an overlay fallback. A secondary display is not necessarily a
 foldable cover panel, so device testing is still required.
 
-`ForegroundService` listens to display topology changes and screen/lock
-signals. Lock broadcasts are supplemented by a low-frequency keyguard check.
-The current implementation does not subscribe to a hinge sensor or Jetpack
-WindowManager folding features.
+`ForegroundService` listens to display topology changes, screen/lock signals,
+and `FoldPostureTracker`. Lock broadcasts are supplemented by a low-frequency
+keyguard check while the screen is on. `FoldPostureTracker` subscribes directly
+to Android's hardware `Sensor.TYPE_HINGE_ANGLE` HAL (`0°..180°` with directional
+hysteresis, requiring no UI context or `SYSTEM_ALERT_WINDOW`), supplements with
+Jetpack `WindowInfoTracker` (`FoldingFeature`) when hosted in a visual context,
+and seeds initial fold state via `SamsungCoverHalBridge.querySemFoldedState()`
+on One UI firmware.
 
 The runtime delegates window requests through `OverlayWindowController` to
 `CoverAccessibilityService`. That service owns the launcher surface and its
@@ -237,8 +243,8 @@ Set `ANDROID_HOME` to the SDK directory or add `sdk.dir` to an untracked
 `local.properties`. Do not commit machine-specific SDK paths.
 
 ```sh
-bash gradlew :app:assembleDebug
-bash gradlew :app:testDebugUnitTest
+bash gradlew :app:assembleDebug :app:lintDebug
+bash gradlew :app:testDebugUnitTest :keyboard-floris:testDebugUnitTest
 ```
 
 To compile instrumented tests without a device:
@@ -278,14 +284,16 @@ Useful Logcat tags include `CoverForegroundService`, `CoverOverlayTransition`,
 `CoverOverlayReclaim`, `CoverA11yLauncher`, `CoverComposeSurface`,
 `CoverAppLauncher`, and `CoverNotifListener`.
 
-## Planned work versus implemented design
+## Historical plans versus implemented design
 
-Third-party widget hosting remains planned in #7, #8, and #9. There is no current
-AppWidgetHost subsystem. The
-[module organization plan](module-organization-plan.md) describes a possible
-future split, not multiple Gradle modules that already exist.
+Interactive third-party widget hosting (`CoverAppWidgetHostManager` +
+`CoverAppWidgetHostTile` + `CoverWidgetPickerActivity`), the extracted
+`:keyboard-floris` library module, hardware hinge posture tracking, One UI 8
+customization, and the 3-tier Shizuku / Wireless ADB / Native MultiStar bypass
+launch engine are all implemented in the active build.
 
-The [overlay migration plan](Overlay-architecture-shift-plan.md),
+The [module organization plan](module-organization-plan.md),
+[launcher accessibility migration prompt](../plan-launcherAccessibilityOverlayMigration.prompt.md),
 [One UI restyle plan](plan-overlayOneUI8Restyle.md), and
 [keyboard plan](plan-keyboardRedesignV2.md) retain historical design context.
 When their rollout stages conflict with this guide, check the current source

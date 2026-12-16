@@ -341,7 +341,8 @@ fun PermissionsScreen(
             onContinue = onContinue,
             onOpenAppSettings = { openSettings(AppPermissionHelper.createAppDetailsSettingsIntent(context)) },
             onRefresh = ::refresh,
-            modifier = Modifier.padding(paddingValues)
+            modifier = Modifier.padding(paddingValues),
+            unlimitedLaunchContent = { UnlimitedLaunchCard() }
         )
     }
 }
@@ -362,7 +363,8 @@ internal fun PermissionsContent(
     onContinue: () -> Unit,
     onOpenAppSettings: () -> Unit,
     onRefresh: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    unlimitedLaunchContent: (@Composable () -> Unit)? = null
 ) {
     // True on short viewports (<= 480dp) to tighten vertical card spacing so more rows fit on screen.
     val isCompactHeight = LocalConfiguration.current.screenHeightDp <= 480
@@ -414,6 +416,14 @@ internal fun PermissionsContent(
                     onOpenAppSettings = onOpenAppSettings,
                     onRefresh = onRefresh
                 )
+            }
+        }
+
+        if (unlimitedLaunchContent != null) {
+            item(key = "unlimited-app-launch") {
+                OneUICardGroup(header = "Unlimited App Launch (MultiStar Bypass)") {
+                    unlimitedLaunchContent()
+                }
             }
         }
 

@@ -52,6 +52,33 @@ internal object LauncherSettingsJson {
         put("keyboardOneHandedEnabled", settings.keyboardOneHandedEnabled)
         put("keyboardOneHandedAnchor", settings.keyboardOneHandedAnchor.name)
         put("widgetIds", JSONArray(settings.widgetIds))
+        put("preferredLaunchTransport", settings.preferredLaunchTransport.name)
+        put(
+            "perAppCoverProfiles",
+            JSONObject().apply {
+                settings.perAppCoverProfiles.forEach { (pkg, profile) ->
+                    put(
+                        pkg,
+                        JSONObject().apply {
+                            profile.customDpi?.let { put("customDpi", it) }
+                            put("useMultipleTask", profile.useMultipleTask)
+                        }
+                    )
+                }
+            }
+        )
+        put("dynamicColorEnabled", settings.dynamicColorEnabled)
+        put("clockStyle", settings.clockStyle.name)
+        put("clockFormat", settings.clockFormat.name)
+        put("appGridDensity", settings.appGridDensity.name)
+        put("showAppLabels", settings.showAppLabels)
+        put("redactNotificationsOnLockscreen", settings.redactNotificationsOnLockscreen)
+        put("recentsMode", settings.recentsMode.name)
+        put("bottomBarHeightPreset", settings.bottomBarHeightPreset.name)
+        put("bottomBarPillVisible", settings.bottomBarPillVisible)
+        put("bottomBarSwipeLeftAction", settings.bottomBarSwipeLeftAction.name)
+        put("bottomBarSwipeRightAction", settings.bottomBarSwipeRightAction.name)
+        put("systemHapticsEnabled", settings.systemHapticsEnabled)
     }.toString(2)
 
     /**
@@ -140,6 +167,22 @@ internal object LauncherSettingsJson {
             val arr = json.getJSONArray("widgetIds")
             List(arr.length()) { arr.getInt(it) }
         } else emptyList()
+        val decodedProfiles = if (json.has("perAppCoverProfiles")) {
+            val obj = json.getJSONObject("perAppCoverProfiles")
+            obj.keys().asSequence().mapNotNull { pkg ->
+                require(pkg.isNotBlank()) { "Empty cover profile package" }
+                val entry = obj.optJSONObject(pkg) ?: return@mapNotNull null
+                val dpi = if (entry.has("customDpi") && !entry.isNull("customDpi")) {
+                    entry.getInt("customDpi").also { require(it in 160..640) { "Invalid custom DPI" } }
+                } else {
+                    null
+                }
+                pkg to CoverAppProfile(
+                    customDpi = dpi,
+                    useMultipleTask = entry.optBoolean("useMultipleTask", false)
+                )
+            }.toMap()
+        } else emptyMap()
         return LauncherSettings(
             dockPackages = dock,
             wallpaperUri = if (json.isNull("wallpaperUri")) null else json.getString("wallpaperUri"),
@@ -177,7 +220,41 @@ internal object LauncherSettingsJson {
             keyboardExtraHeightDp = if (json.has("keyboardExtraHeightDp")) json.getDouble("keyboardExtraHeightDp").toFloat() else COMPACT_EXTRA_KEY_HEIGHT_DP,
             keyboardOneHandedEnabled = if (json.has("keyboardOneHandedEnabled")) json.getBoolean("keyboardOneHandedEnabled") else false,
             keyboardOneHandedAnchor = if (json.has("keyboardOneHandedAnchor")) enumValue(json.getString("keyboardOneHandedAnchor")) else KeyboardAnchor.Left,
-            widgetIds = decodedWidgetIds
+            widgetIds = decodedWidgetIds,
+            preferredLaunchTransport = if (json.has("preferredLaunchTransport")) {
+                enumValue(json.getString("preferredLaunchTransport"))
+            } else {
+                PreferredLaunchTransport.AUTO
+            },
+            perAppCoverProfiles = decodedProfiles,
+            dynamicColorEnabled = if (json.has("dynamicColorEnabled")) json.getBoolean("dynamicColorEnabled") else false,
+            clockStyle = if (json.has("clockStyle")) enumValue(json.getString("clockStyle")) else CoverClockStyle.COMPACT_LEFT,
+            clockFormat = if (json.has("clockFormat")) enumValue(json.getString("clockFormat")) else CoverClockFormat.SYSTEM,
+            appGridDensity = if (json.has("appGridDensity")) enumValue(json.getString("appGridDensity")) else CoverGridDensity.GRID_4X3,
+            showAppLabels = if (json.has("showAppLabels")) json.getBoolean("showAppLabels") else true,
+            redactNotificationsOnLockscreen = if (json.has("redactNotificationsOnLockscreen")) {
+                json.getBoolean("redactNotificationsOnLockscreen")
+            } else {
+                false
+            },
+            recentsMode = if (json.has("recentsMode")) enumValue(json.getString("recentsMode")) else CoverRecentsMode.AUTO_FALLBACK,
+            bottomBarHeightPreset = if (json.has("bottomBarHeightPreset")) {
+                enumValue(json.getString("bottomBarHeightPreset"))
+            } else {
+                BottomBarHeightPreset.STANDARD
+            },
+            bottomBarPillVisible = if (json.has("bottomBarPillVisible")) json.getBoolean("bottomBarPillVisible") else true,
+            bottomBarSwipeLeftAction = if (json.has("bottomBarSwipeLeftAction")) {
+                enumValue(json.getString("bottomBarSwipeLeftAction"))
+            } else {
+                BottomBarSwipeAction.BACK
+            },
+            bottomBarSwipeRightAction = if (json.has("bottomBarSwipeRightAction")) {
+                enumValue(json.getString("bottomBarSwipeRightAction"))
+            } else {
+                BottomBarSwipeAction.RECENTS
+            },
+            systemHapticsEnabled = if (json.has("systemHapticsEnabled")) json.getBoolean("systemHapticsEnabled") else true
         )
     }
 

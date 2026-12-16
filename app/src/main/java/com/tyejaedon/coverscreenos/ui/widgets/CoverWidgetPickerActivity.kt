@@ -57,6 +57,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -110,6 +112,17 @@ class CoverWidgetPickerActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState != null) {
+            pendingAppWidgetId = savedInstanceState.getInt(
+                STATE_PENDING_WIDGET_ID,
+                AppWidgetManager.INVALID_APPWIDGET_ID
+            )
+            pendingProviderInfo = savedInstanceState.getParcelable(
+                STATE_PENDING_PROVIDER,
+                AppWidgetProviderInfo::class.java
+            )
+            isAwaitingExternalFlow = savedInstanceState.getBoolean(STATE_AWAITING_EXTERNAL_FLOW, false)
+        }
         enableEdgeToEdge()
 
         setContent {
@@ -149,6 +162,13 @@ class CoverWidgetPickerActivity : ComponentActivity() {
                 cleanupPendingWidget()
             }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt(STATE_PENDING_WIDGET_ID, pendingAppWidgetId)
+        outState.putParcelable(STATE_PENDING_PROVIDER, pendingProviderInfo)
+        outState.putBoolean(STATE_AWAITING_EXTERNAL_FLOW, isAwaitingExternalFlow)
     }
 
     /** Cleans up any unfinalized `appWidgetId` unless destroying for a configuration/fold change. */
@@ -241,6 +261,9 @@ class CoverWidgetPickerActivity : ComponentActivity() {
     companion object {
         // Legacy request code passed to AppWidgetHost.startAppWidgetConfigureActivityForResult.
         private const val REQUEST_CONFIGURE_WIDGET = 4102
+        private const val STATE_PENDING_WIDGET_ID = "state_pending_widget_id"
+        private const val STATE_PENDING_PROVIDER = "state_pending_provider"
+        private const val STATE_AWAITING_EXTERNAL_FLOW = "state_awaiting_external_flow"
     }
 }
 
@@ -263,6 +286,7 @@ private fun CoverWidgetPickerScreen(
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current.density.coerceAtLeast(1f)
     // Current text typed into the search bar to filter widgets by label or app name.
     var searchQuery by remember { mutableStateOf("") }
 
@@ -282,8 +306,10 @@ private fun CoverWidgetPickerScreen(
                         info.loadLabel(pm).trim().ifEmpty { appLabel }
                     }.getOrDefault(appLabel)
                     // Estimate launcher grid cells using Android's standard ~70dp-per-cell formula.
-                    val cols = ((info.minWidth + 30) / 70).coerceAtLeast(1)
-                    val rows = ((info.minHeight + 30) / 70).coerceAtLeast(1)
+                    val minWidthDp = (info.minWidth / density).toInt()
+                    val minHeightDp = (info.minHeight / density).toInt()
+                    val cols = ((minWidthDp + 30) / 70).coerceAtLeast(1)
+                    val rows = ((minHeightDp + 30) / 70).coerceAtLeast(1)
                     WidgetProviderItem(
                         info = info,
                         widgetLabel = widgetLabel,
@@ -456,13 +482,14 @@ private fun WidgetProviderRow(
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     // Theme panel corner radius keeping picker rows visually aligned with cover launcher cards.
     val cornerRadius = LocalCoverPanelCornerRadius.current
     // Preview/app icon rasterized off the UI thread at 72x72px; null shows a fallback widget glyph.
     val iconBitmap by produceState<ImageBitmap?>(initialValue = null, item.info) {
         value = withContext(Dispatchers.Default) {
             runCatching {
-                val drawable = item.info.loadIcon(context, context.resources.displayMetrics.densityDpi)
+                val drawable = item.info.loadIcon(context, resources.displayMetrics.densityDpi)
                 drawable.toBitmap(width = 72, height = 72).asImageBitmap()
             }.getOrNull()
         }

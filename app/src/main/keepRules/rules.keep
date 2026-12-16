@@ -1,12 +1,28 @@
-# Add project specific R8 rules here.
-# AGP will combine all keep rule files in src/main/keepRules to pass to R8
-#
-# For more details, see
-#   https://d.android.com/r/tools/r8/keep-rules
+# Project-specific R8 keep rules combined from src/main/keepRules.
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Kotlinx Serialization models in :keyboard-floris
+-keepattributes *Annotation*,InnerClasses
+-keepclassmembers class com.tyejaedon.coverscreenos.keyboard.floris.layout.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.tyejaedon.coverscreenos.keyboard.floris.layout.**$Companion {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keep enum com.tyejaedon.coverscreenos.keyboard.floris.layout.** { *; }
+
+# Shizuku Binder AIDL / provider interfaces
+-keep class rikka.shizuku.** { *; }
+-keep interface rikka.shizuku.** { *; }
+-keep class moe.shizuku.** { *; }
+-keep interface moe.shizuku.** { *; }
+
+# Reflection targets used by QuickSettingsController and SystemService/ATMS bridges
+-keepclassmembers class android.net.wifi.WifiManager {
+    public boolean isWifiApEnabled();
+}
+-keepclassmembers class android.app.IActivityTaskManager$Stub {
+    public static android.app.IActivityTaskManager asInterface(android.os.IBinder);
+}
+-keepclassmembers class android.app.IActivityTaskManager {
+    *;
+}

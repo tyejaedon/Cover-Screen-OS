@@ -83,6 +83,26 @@ class CoverInputAccessibilityService : AccessibilityService() {
 
         /**
          * Starts [launchIntent] using the accessibility service context, bypassing BAL
+         * restrictions while distinguishing disconnected service state from launch exceptions.
+         */
+        internal fun startActivityDetailedFromAccessibilityService(
+            launchIntent: Intent,
+            launchOptions: Bundle?
+        ): com.tyejaedon.coverscreenos.ui.controllers.CoverAppLauncher.BalLaunchAttempt {
+            val service = connectedService
+                ?: return com.tyejaedon.coverscreenos.ui.controllers.CoverAppLauncher.BalLaunchAttempt.NotConnected
+
+            return runCatching {
+                service.startActivity(launchIntent, launchOptions)
+                com.tyejaedon.coverscreenos.ui.controllers.CoverAppLauncher.BalLaunchAttempt.Dispatched
+            }.getOrElse { error ->
+                Log.w(TAG, "Accessibility-service launch failed: ${error.message}")
+                com.tyejaedon.coverscreenos.ui.controllers.CoverAppLauncher.BalLaunchAttempt.Failed(error)
+            }
+        }
+
+        /**
+         * Starts [launchIntent] using the accessibility service context, bypassing BAL
          * restrictions. Returns false when the service is not connected or the launch failed,
          * so callers can fall back to a normal [Context.startActivity].
          */
@@ -90,15 +110,8 @@ class CoverInputAccessibilityService : AccessibilityService() {
             launchIntent: Intent,
             launchOptions: Bundle?
         ): Boolean {
-            val service = connectedService ?: return false
-
-            return runCatching {
-                service.startActivity(launchIntent, launchOptions)
-                true
-            }.getOrElse { error ->
-                Log.w(TAG, "Accessibility-service launch failed: ${error.message}")
-                false
-            }
+            return startActivityDetailedFromAccessibilityService(launchIntent, launchOptions) is
+                com.tyejaedon.coverscreenos.ui.controllers.CoverAppLauncher.BalLaunchAttempt.Dispatched
         }
     }
 
