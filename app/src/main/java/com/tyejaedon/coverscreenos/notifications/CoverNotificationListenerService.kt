@@ -5,7 +5,9 @@ import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.RemoteInput
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
@@ -16,6 +18,7 @@ import android.media.session.MediaController
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.service.notification.NotificationListenerService
@@ -249,6 +252,79 @@ class CoverNotificationListenerService : NotificationListenerService() {
                 false
             }
         }
+
+        /**
+         * Snoozes a single notification for [durationMs] (defaults to 15 minutes) via
+         * [NotificationListenerService.snoozeNotification], letting Android re-post it later.
+         */
+        fun snoozeNotificationFromOverlay(
+            notificationKey: String,
+            durationMs: Long = DEFAULT_SNOOZE_DURATION_MS
+        ): Boolean {
+            val service = activeService ?: return false
+            val clampedDuration = durationMs.coerceIn(60_000L, 24L * 60L * 60L * 1000L)
+            return runCatching {
+                service.snoozeNotification(notificationKey, clampedDuration)
+                true
+            }.getOrElse { error ->
+                Log.w(NOTIFICATION_LOG_TAG, "Snooze failed key=$notificationKey error=${error.message}")
+                false
+            }
+        }
+
+        /**
+         * Sends an inline text or smart-reply chip response through the notification action's
+         * [RemoteInput] bundle when the device is unlocked.
+         */
+        fun sendNotificationInlineReply(
+            notificationKey: String,
+            actionIndex: Int,
+            replyText: String
+        ): Boolean {
+            val service = activeService ?: return false
+            val trimmedReply = replyText.trim()
+            if (trimmedReply.isEmpty()) return false
+            if (isDeviceLocked(service)) {
+                Log.d(NOTIFICATION_LOG_TAG, "Blocked inline reply while device is locked key=$notificationKey")
+                return false
+            }
+            val targetSbn = service.findNotificationByKey(notificationKey) ?: return false
+            val action = targetSbn.notification.actions?.getOrNull(actionIndex) ?: return false
+            val pendingIntent = action.actionIntent ?: return false
+            val remoteInputs = action.remoteInputs?.takeIf { it.isNotEmpty() } ?: return false
+            val primaryInput = remoteInputs.firstOrNull {
+                it.allowFreeFormInput || !it.choices.isNullOrEmpty()
+            } ?: remoteInputs.first()
+
+            return runCatching {
+                val fillInIntent = Intent().addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+                val results = Bundle().apply {
+                    putCharSequence(primaryInput.resultKey, trimmedReply)
+                }
+                RemoteInput.addResultsToIntent(remoteInputs, fillInIntent, results)
+                val targetDisplayId = com.tyejaedon.coverscreenos.helpers.CoverDisplayHelper(service)
+                    .getCoverDisplayId()
+                    ?: runCatching { service.display.displayId }.getOrNull()
+                pendingIntent.send(
+                    service,
+                    0,
+                    fillInIntent,
+                    null,
+                    null,
+                    null,
+                    createPendingIntentLaunchOptions(targetDisplayId)
+                )
+                true
+            }.getOrElse { error ->
+                Log.w(
+                    NOTIFICATION_LOG_TAG,
+                    "Inline reply failed key=$notificationKey index=$actionIndex error=${error.message}"
+                )
+                false
+            }
+        }
+
+        internal const val DEFAULT_SNOOZE_DURATION_MS = 15L * 60L * 1000L
 
         /**
          * Opens a tapped notification from the cover overlay when the device is unlocked.
@@ -918,11 +994,30 @@ class CoverNotificationListenerService : NotificationListenerService() {
         }
 
         val accentColorArgb = notification.color.takeIf { it != 0 }
+        val rankingSmartReplies = ranking?.smartReplies
+            ?.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }
+            ?.distinct()
+            ?.take(3)
+            .orEmpty()
         val extractedActions = notification.actions
             ?.mapIndexedNotNull { index, action ->
                 val label = action.title?.toString()?.trim().orEmpty()
                 if (action.actionIntent != null && label.isNotEmpty()) {
-                    CoverNotificationAction(index = index, label = label)
+                    val remoteInput = action.remoteInputs?.firstOrNull {
+                        it.allowFreeFormInput || !it.choices.isNullOrEmpty()
+                    }
+                    val choices = remoteInput?.choices
+                        ?.mapNotNull { it?.toString()?.trim()?.takeIf { c -> c.isNotEmpty() } }
+                        ?.take(3)
+                        .orEmpty()
+                        .ifEmpty { if (remoteInput != null) rankingSmartReplies else emptyList() }
+                    CoverNotificationAction(
+                        index = index,
+                        label = label,
+                        hasRemoteInput = remoteInput != null,
+                        remoteInputPlaceholder = remoteInput?.label?.toString()?.trim().orEmpty(),
+                        smartReplyChoices = choices
+                    )
                 } else {
                     null
                 }
@@ -930,6 +1025,11 @@ class CoverNotificationListenerService : NotificationListenerService() {
             ?.take(3)
             .orEmpty()
         val isGroupSummary = (notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0
+        val publicPreview = notification.publicVersion?.extras
+            ?.getCharSequence(Notification.EXTRA_TEXT)
+            ?.toString()
+            ?.trim()
+            .orEmpty()
 
         return CoverNotificationModel(
             notificationKey = key,
@@ -956,7 +1056,10 @@ class CoverNotificationListenerService : NotificationListenerService() {
             systemRank = systemRank,
             isAmbient = isAmbient,
             groupKey = groupKey,
-            isGroupSummary = isGroupSummary
+            isGroupSummary = isGroupSummary,
+            visibility = notification.visibility,
+            publicPreviewText = publicPreview,
+            systemSmartReplies = rankingSmartReplies
         )
     }
 

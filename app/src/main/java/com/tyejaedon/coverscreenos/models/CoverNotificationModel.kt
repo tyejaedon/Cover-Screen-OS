@@ -1,5 +1,6 @@
 package com.tyejaedon.coverscreenos.models
 
+import android.app.Notification
 import android.app.NotificationManager
 import android.graphics.Bitmap
 
@@ -83,7 +84,10 @@ data class CoverMediaModel(
  */
 data class CoverNotificationAction(
     val index: Int,
-    val label: String
+    val label: String,
+    val hasRemoteInput: Boolean = false,
+    val remoteInputPlaceholder: String = "",
+    val smartReplyChoices: List<String> = emptyList()
 )
 
 /**
@@ -149,6 +153,9 @@ data class CoverNotificationModel(
     val systemRank: Int = Int.MAX_VALUE,
     val isAmbient: Boolean = false,
     val groupKey: String? = null,
-    val isGroupSummary: Boolean = false
+    val isGroupSummary: Boolean = false,
+    val visibility: Int = Notification.VISIBILITY_PUBLIC,
+    val publicPreviewText: String = "",
+    val systemSmartReplies: List<String> = emptyList()
 )
 

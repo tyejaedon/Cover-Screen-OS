@@ -192,7 +192,7 @@ internal fun CoverNowBarPill(
                             state = pagerState,
                             modifier = Modifier.weight(1f).fillMaxHeight()
                         ) { page ->
-                            val item = activities[page]
+                            val item = activities.getOrNull(page) ?: return@VerticalPager
                             CollapsedNowBarRow(
                                 activity = item,
                                 nowEpochMs = nowEpochMs,
@@ -653,7 +653,12 @@ private fun ExpandedNonMediaNowBarCard(
                                 .border(1.dp, activity.accentColor.copy(alpha = 0.55f), CircleShape)
                                 .clip(CircleShape)
                                 .clickable {
-                                    onNotificationAction(notif.notificationKey, action.index)
+                                    if (isDeviceLocked) {
+                                        onDismiss()
+                                        onRequestUnlock()
+                                    } else {
+                                        onNotificationAction(notif.notificationKey, action.index)
+                                    }
                                 }
                         ) {
                             Box(

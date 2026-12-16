@@ -285,7 +285,7 @@ class ForegroundServiceSuppressionTest {
     }
 
     @Test
-    fun `requestCoverRecents does not open custom carousel when native recents is unavailable`() {
+    fun `requestCoverRecents falls back to custom Cover Recents in AUTO_FALLBACK and stays closed in SYSTEM_ONLY`() {
         mockkObject(com.tyejaedon.coverscreenos.helpers.ForegroundServiceHelper)
         try {
             every { com.tyejaedon.coverscreenos.helpers.ForegroundServiceHelper.hasCoreOverlayPermissions(any()) } returns true
@@ -295,11 +295,27 @@ class ForegroundServiceSuppressionTest {
                 "requestCoverRecentsInternal"
             ).apply { isAccessible = true }
 
+            // Default AUTO_FALLBACK opens Cover Recents when native Recents is unavailable.
             startSuppression(packageName = "com.example.userapp")
             assertTrue(state.isOverlaySuppressedForAppLaunch)
 
-            val handled = requestMethod.invoke(service) as Boolean
-            assertFalse(handled)
+            val autoHandled = requestMethod.invoke(service) as Boolean
+            assertTrue(autoHandled)
+            assertTrue(tracker.isRecentsSheetVisible.value)
+            assertFalse(state.isOverlaySuppressedForAppLaunch)
+
+            // SYSTEM_ONLY respects user override and never opens custom Cover Recents.
+            tracker.setRecentsSheetVisible(false)
+            setField(
+                "latestLauncherSettings",
+                com.tyejaedon.coverscreenos.datastore.LauncherSettings(
+                    recentsMode = com.tyejaedon.coverscreenos.datastore.CoverRecentsMode.SYSTEM_ONLY
+                )
+            )
+            startSuppression(packageName = "com.example.userapp")
+
+            val systemOnlyHandled = requestMethod.invoke(service) as Boolean
+            assertFalse(systemOnlyHandled)
             assertFalse(tracker.isRecentsSheetVisible.value)
             assertFalse(state.isOverlaySuppressedForAppLaunch)
         } finally {
