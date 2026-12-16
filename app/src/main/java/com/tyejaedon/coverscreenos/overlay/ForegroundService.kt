@@ -318,6 +318,8 @@ class ForegroundService : Service() {
     private lateinit var coverDisplayHelper: CoverDisplayHelper
     // System DisplayManager queried for display validity and monitored via [displayListener].
     private lateinit var displayManager: DisplayManager
+    // 3-tier launch transport router (Shizuku Binder -> Wireless ADB -> Native Accessibility).
+    private lateinit var launchTransportRouter: com.tyejaedon.coverscreenos.launch.CoverLaunchTransportRouter
     // Installed-app catalog supplied to the launcher composition via [launcherOverlayHost].
     private lateinit var appRepository: PackageManagerAppScannerRepository
     // DataStore-backed user preferences (theme, dock, wallpaper, widgets, keyboard strategy).
@@ -566,6 +568,7 @@ class ForegroundService : Service() {
         overlayWindowController = OverlayWindowController()
         coverDisplayHelper = CoverDisplayHelper(this)
         displayManager = getSystemService(DISPLAY_SERVICE) as DisplayManager
+        launchTransportRouter = com.tyejaedon.coverscreenos.launch.CoverLaunchTransportRouter.getOrCreate(applicationContext)
 
         // Handoff survives accessibility-service disable/enable cycles.
         val appContext = applicationContext
@@ -583,16 +586,39 @@ class ForegroundService : Service() {
                     false
                 } else {
                     recentAppsTracker.setRecentsSheetVisible(false)
-                    val launched = CoverAppLauncher.launchPackageOnDisplay(
-                        context = appContext,
-                        packageName = packageName,
-                        displayId = coverDisplayId
-                    )
-                    if (launched) {
-                        recentAppsTracker.recordAppActive(packageName)
+                    val canUsePrivilegedAsync =
+                        !coverDisplayHelper.isDeviceLocked.value &&
+                            coverDisplayId != null &&
+                            launchTransportRouter.status.value.isPrivilegedReady
+
+                    if (canUsePrivilegedAsync) {
+                        serviceScope.launch {
+                            val outcome = launchTransportRouter.launchApp(
+                                context = appContext,
+                                appModel = appModel,
+                                targetDisplayId = coverDisplayId,
+                                suppressOverlayViaService = false
+                            )
+                            val ok = outcome.isDispatched
+                            if (ok) {
+                                recentAppsTracker.recordAppActive(packageName)
+                            }
+                            launchCoordinator.completeLaunch(packageName = packageName, launchDispatched = ok)
+                        }
+                        true
+                    } else {
+                        val launched = CoverAppLauncher.launchPackageOnDisplay(
+                            context = appContext,
+                            packageName = packageName,
+                            displayId = coverDisplayId,
+                            suppressOverlayViaService = false
+                        )
+                        if (launched) {
+                            recentAppsTracker.recordAppActive(packageName)
+                        }
+                        launchCoordinator.completeLaunch(packageName = packageName, launchDispatched = launched)
+                        launched
                     }
-                    launchCoordinator.completeLaunch(packageName = packageName, launchDispatched = launched)
-                    launched
                 }
             },
             persistKeyboardStrategy = { strategy ->
@@ -772,6 +798,9 @@ class ForegroundService : Service() {
             launcherOverlayHost = null
         }
         serviceScope.cancel() // Instantly terminates all polling and delays
+        if (::launchTransportRouter.isInitialized) {
+            launchTransportRouter.shutdown()
+        }
         teardownOverlayRuntime()
         stopForegroundIfStarted()
         publishRuntime("Service stopped")
@@ -863,7 +892,10 @@ class ForegroundService : Service() {
 
     /** Re-evaluates display attachment whenever [CoverAccessibilityService] connects or unbinds. */
     private fun refreshLauncherAccessibilityHost() {
-        if (overlayRequested && !isOverlaySuppressedForAppLaunch) {
+        if (!overlayRequested) return
+        if (isOverlaySuppressedForAppLaunch) {
+            CoverAccessibilityService.restoreGestureBarIfNeededOnActiveService()
+        } else {
             scheduleRetarget(reason = "launcher_accessibility_connection_changed")
         }
     }
@@ -1020,6 +1052,10 @@ class ForegroundService : Service() {
     /** Handles `Intent.ACTION_SCREEN_OFF` by detaching the overlay so AOD/doze remains unobstructed. */
     private fun onScreenTurnedOff() {
         isScreenInteractive = false
+        coverDisplayHelper.setScreenInteractive(false)
+        if (::launchTransportRouter.isInitialized) {
+            launchTransportRouter.onScreenTurnedOffOrUnfolded()
+        }
         clearPendingDisplayWork()
         com.tyejaedon.coverscreenos.overlay.input.CoverInputSessionManager.clearClipboardHistory()
         // Fully detach the launcher so nothing is drawn over the doze / always-on
@@ -1036,6 +1072,7 @@ class ForegroundService : Service() {
      */
     private fun onScreenTurnedOn() {
         isScreenInteractive = true
+        coverDisplayHelper.setScreenInteractive(true)
         coverDisplayHelper.refreshLockStatus()
         if (!overlayRequested) return
         if (isOverlaySuppressedForAppLaunch) {
@@ -1196,6 +1233,9 @@ class ForegroundService : Service() {
         isOverlayActive = overlayWindowController.showOverlay(targetDisplay, shouldForceRetarget)
         if (isOverlayActive) {
             widgetHostManager.startListening()
+            if (::launchTransportRouter.isInitialized) {
+                launchTransportRouter.onOverlayAttached()
+            }
         } else {
             widgetHostManager.stopListening()
         }
@@ -1346,6 +1386,9 @@ class ForegroundService : Service() {
                             (isOverlaySuppressedForAppLaunch && suppressionReason == OverlaySuppressionReason.APP_LAUNCH)
                         ) {
                             Log.d(LOG_TAG, "Device unfolded ($posture); suppressing cover overlay")
+                            if (::launchTransportRouter.isInitialized) {
+                                launchTransportRouter.onScreenTurnedOffOrUnfolded()
+                            }
                             suppressOverlayForReason(
                                 packageName = "com.android.internal.posture",
                                 reason = OverlaySuppressionReason.POSTURE_UNFOLDED
@@ -1583,6 +1626,9 @@ class ForegroundService : Service() {
 
         completedSuppressionSessionId = activeSessionId
         clearAppLaunchSuppression()
+        if (::launchTransportRouter.isInitialized) {
+            launchTransportRouter.onOverlayReclaimed()
+        }
         scheduleRetarget(reason = reason)
     }
 

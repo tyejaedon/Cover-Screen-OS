@@ -190,7 +190,7 @@ class CoverNotificationListenerService : NotificationListenerService() {
                 if (displayId != null && displayId != android.view.Display.INVALID_DISPLAY) {
                     setLaunchDisplayId(displayId)
                 }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
                     pendingIntentBackgroundActivityStartMode =
                         ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE
                 }
@@ -333,6 +333,10 @@ class CoverNotificationListenerService : NotificationListenerService() {
             actionIndex: Int
         ): Boolean {
             val service = activeService ?: return false
+            if (isDeviceLocked(service)) {
+                Log.d(NOTIFICATION_LOG_TAG, "Blocked notification action while device is locked key=$notificationKey")
+                return false
+            }
             return sendNotificationActionIntent(service, notificationKey, actionIndex)
         }
 
@@ -345,8 +349,9 @@ class CoverNotificationListenerService : NotificationListenerService() {
             val pendingIntent = targetSbn.notification.actions?.getOrNull(actionIndex)?.actionIntent
                 ?: return false
             return runCatching {
-                val targetDisplayId = runCatching { service.display.displayId }.getOrNull()
-                    ?: com.tyejaedon.coverscreenos.helpers.CoverDisplayHelper(service).getCoverDisplayId()
+                val targetDisplayId = com.tyejaedon.coverscreenos.helpers.CoverDisplayHelper(service)
+                    .getCoverDisplayId()
+                    ?: runCatching { service.display.displayId }.getOrNull()
                 pendingIntent.send(
                     service,
                     0,
@@ -444,6 +449,7 @@ class CoverNotificationListenerService : NotificationListenerService() {
         listenerConnected = false
         activeNotificationModels.value = emptyList()
         dispatchCallNotificationState(isActive = false, packageName = null)
+        dispatchAlarmNotificationState(isActive = false, packageName = null)
         super.onDestroy()
     }
 
@@ -469,6 +475,7 @@ class CoverNotificationListenerService : NotificationListenerService() {
         listenerConnected = false
         activeNotificationModels.value = emptyList()
         dispatchCallNotificationState(isActive = false, packageName = null)
+        dispatchAlarmNotificationState(isActive = false, packageName = null)
         Log.d(NOTIFICATION_LOG_TAG, "Notification listener disconnected")
         super.onListenerDisconnected()
     }

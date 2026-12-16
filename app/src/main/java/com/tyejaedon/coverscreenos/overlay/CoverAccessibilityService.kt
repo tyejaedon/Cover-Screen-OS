@@ -358,20 +358,35 @@ class CoverAccessibilityService : AccessibilityService() {
 
         /**
          * Launches [launchIntent] with optional [launchOptions] (such as target display ID)
+         * from the bound [AccessibilityService] context, reporting connection vs failure details.
+         */
+        internal fun startActivityDetailedFromLauncherService(
+            launchIntent: Intent,
+            launchOptions: Bundle?
+        ): com.tyejaedon.coverscreenos.ui.controllers.CoverAppLauncher.BalLaunchAttempt {
+            val service = activeServiceRef?.get()
+                ?: return com.tyejaedon.coverscreenos.ui.controllers.CoverAppLauncher.BalLaunchAttempt.NotConnected
+            return try {
+                service.startActivity(launchIntent, launchOptions)
+                com.tyejaedon.coverscreenos.ui.controllers.CoverAppLauncher.BalLaunchAttempt.Dispatched
+            } catch (error: Throwable) {
+                Log.w(LOG_TAG, "Launcher accessibility-service launch failed", error)
+                com.tyejaedon.coverscreenos.ui.controllers.CoverAppLauncher.BalLaunchAttempt.Failed(error)
+            }
+        }
+
+        /**
+         * Launches [launchIntent] with optional [launchOptions] (such as target display ID)
          * from the bound [AccessibilityService] context, catching missing or restricted targets.
          */
         fun startActivityFromLauncherService(launchIntent: Intent, launchOptions: Bundle?): Boolean {
-            val service = activeServiceRef?.get() ?: return false
-            return try {
-                service.startActivity(launchIntent, launchOptions)
-                true
-            } catch (error: ActivityNotFoundException) {
-                Log.w(LOG_TAG, "Launcher accessibility-service launch target missing", error)
-                false
-            } catch (error: SecurityException) {
-                Log.w(LOG_TAG, "Launcher accessibility-service launch failed", error)
-                false
-            }
+            return startActivityDetailedFromLauncherService(launchIntent, launchOptions) is
+                com.tyejaedon.coverscreenos.ui.controllers.CoverAppLauncher.BalLaunchAttempt.Dispatched
+        }
+
+        /** Re-attaches the slim bottom gesture bar when the launcher is currently suppressed. */
+        fun restoreGestureBarIfNeededOnActiveService() {
+            activeServiceRef?.get()?.attachGestureBarIfNeeded()
         }
     }
 
@@ -747,9 +762,8 @@ class CoverAccessibilityService : AccessibilityService() {
             ?.getDisplay(coverDisplayId)
             ?.takeIf { it.isValid }
             ?: return
-        val barHeightPx = (BOTTOM_BAR_HEIGHT.value * resources.displayMetrics.density).toInt().coerceAtLeast(1)
-
         val displayDensity = createDisplayContext(coverDisplay).resources.displayMetrics.density
+        val barHeightPx = (BOTTOM_BAR_HEIGHT.value * displayDensity).toInt().coerceAtLeast(1)
         val config = com.tyejaedon.coverscreenos.overlay.surface.CoverSurfaceWindowConfig(
             width = WindowManager.LayoutParams.MATCH_PARENT,
             height = barHeightPx,
@@ -1101,7 +1115,7 @@ class CoverAccessibilityService : AccessibilityService() {
      */
     private fun scheduleDelayedReclaimCheck(candidatePackage: String, candidateClassName: String?) {
         pendingReclaimCheck?.let { reclaimHandler.removeCallbacks(it) }
-        val targetDisplayId = effectiveCoverDisplayId() ?: Display.DEFAULT_DISPLAY
+        val targetDisplayId = effectiveCoverDisplayId() ?: return
         val runnable = Runnable {
             pendingReclaimCheck = null
             if (reclaimCandidatePackage != candidatePackage) return@Runnable

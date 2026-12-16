@@ -574,12 +574,13 @@ object QuickSettingsController {
      * a system settings [intent] in a new task from a non-Activity context.
      */
     fun launchSettingsIntent(context: Context, intent: Intent): Boolean {
-        val targetDisplayId = runCatching { context.display.displayId }.getOrNull()
-            ?: CoverDisplayHelper(context).getCoverDisplayId()
+        val targetDisplayId = CoverDisplayHelper(context).getCoverDisplayId()
+            ?: runCatching { context.display.displayId }.getOrNull()
         return com.tyejaedon.coverscreenos.ui.controllers.CoverAppLauncher.launchIntentOnDisplay(
             context = context,
             intent = intent,
-            displayId = targetDisplayId
+            displayId = targetDisplayId,
+            suppressOverlayViaService = true
         )
     }
 }
