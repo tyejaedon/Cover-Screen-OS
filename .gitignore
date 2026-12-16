@@ -19,3 +19,4 @@ local.properties
 __pycache__/
 *.jks
 *.keystore
+app/release/
