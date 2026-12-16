@@ -140,6 +140,27 @@ enum class CoverAppKeyboardStrategy {
 	}
 }
 
+/** Preferred launch backend priority for cover-screen app launches. */
+enum class PreferredLaunchTransport {
+	AUTO,
+	SHIZUKU_FIRST,
+	ADB_FIRST,
+	NATIVE_ONLY;
+
+	companion object {
+		fun fromStorageValue(value: String?): PreferredLaunchTransport {
+			if (value.isNullOrBlank()) return AUTO
+			return entries.firstOrNull { it.name == value } ?: AUTO
+		}
+	}
+}
+
+/** Per-app cover display customization applied on launch via Tier 1/2 privileged transports. */
+data class CoverAppProfile(
+	val customDpi: Int? = null,
+	val useMultipleTask: Boolean = false
+)
+
 /** Minimum/maximum extra key-height (on top of the auto-computed base height) a user can
  * drag-resize the keyboard to, in dp. The auto-computed `[44, 64]` range becomes the
  * floor; `MAX_EXTRA_KEY_HEIGHT_DP` on top of a 64dp base reaches the 88dp ceiling. */
@@ -207,6 +228,10 @@ private object LauncherPreferencesKeys {
 	val keyboardOneHandedAnchor = stringPreferencesKey("keyboard_one_handed_anchor")
 	// Comma-separated AppWidget IDs preserving user ordering on the cover widget page.
 	val widgetIds = stringPreferencesKey("cover_widget_ids")
+	// Preferred cover app launch transport (AUTO, SHIZUKU_FIRST, ADB_FIRST, NATIVE_ONLY).
+	val preferredLaunchTransport = stringPreferencesKey("preferred_launch_transport")
+	// Per-app cover display profile JSON (custom DPI + multiple-task preference).
+	val perAppCoverProfiles = stringPreferencesKey("per_app_cover_profiles")
 	// Individual DataStore keys (`dock_slot_0`..`dock_slot_3`) storing pinned dock package names.
 	val dockSlots: List<Preferences.Key<String>> = List(COVER_DOCK_SLOT_COUNT) { slot ->
 		stringPreferencesKey("dock_slot_$slot")
@@ -260,7 +285,11 @@ data class LauncherSettings(
 	val keyboardOneHandedEnabled: Boolean = false,
 	val keyboardOneHandedAnchor: KeyboardAnchor = KeyboardAnchor.Left,
 	// Ordered Android AppWidget IDs hosted on the cover widget page.
-	val widgetIds: List<Int> = emptyList()
+	val widgetIds: List<Int> = emptyList(),
+	// Preferred cover launch backend tier for bypassing MultiStar / One UI limits.
+	val preferredLaunchTransport: PreferredLaunchTransport = PreferredLaunchTransport.AUTO,
+	// Optional per-app DPI and task-stack overrides on the cover display.
+	val perAppCoverProfiles: Map<String, CoverAppProfile> = emptyMap()
 ) {
 	/** Resolves the effective [CoverAppKeyboardStrategy] for [packageName], falling back to [defaultCoverAppKeyboardStrategy]. */
 	fun resolveCoverAppKeyboardStrategy(packageName: String): CoverAppKeyboardStrategy =
@@ -302,6 +331,39 @@ internal suspend fun finalizeWallpaperImport(
  * Best-effort `org.json` parser for per-package [CoverKeyboardMode] overrides, silently dropping
  * unrecognized enum values and returning an empty map if the stored JSON is missing or malformed.
  */
+private fun decodePerAppCoverProfiles(raw: String?): Map<String, CoverAppProfile> {
+	if (raw.isNullOrBlank()) return emptyMap()
+	return runCatching {
+		val json = JSONObject(raw)
+		json.keys().asSequence().mapNotNull { pkg ->
+			val cleanPkg = pkg.trim()
+			val obj = json.optJSONObject(pkg) ?: return@mapNotNull null
+			if (cleanPkg.isEmpty()) return@mapNotNull null
+			val dpi = if (obj.has("customDpi") && !obj.isNull("customDpi")) {
+				obj.optInt("customDpi", -1).takeIf { it in 160..640 }
+			} else {
+				null
+			}
+			val multiTask = obj.optBoolean("useMultipleTask", false)
+			cleanPkg to CoverAppProfile(customDpi = dpi, useMultipleTask = multiTask)
+		}.toMap()
+	}.getOrDefault(emptyMap())
+}
+
+private fun encodePerAppCoverProfiles(profiles: Map<String, CoverAppProfile>): String {
+	return JSONObject().apply {
+		profiles.forEach { (pkg, profile) ->
+			put(
+				pkg,
+				JSONObject().apply {
+					profile.customDpi?.let { put("customDpi", it) }
+					put("useMultipleTask", profile.useMultipleTask)
+				}
+			)
+		}
+	}.toString()
+}
+
 private fun decodeKeyboardModes(raw: String?): Map<String, CoverKeyboardMode> {
 	if (raw.isNullOrBlank()) return emptyMap()
 	return runCatching {
@@ -470,11 +532,48 @@ class LauncherSettingsStore(
 					widgetIds = preferences[LauncherPreferencesKeys.widgetIds]
 						?.split(',')
 						?.mapNotNull { it.trim().toIntOrNull() }
-						?: emptyList()
+						?: emptyList(),
+					preferredLaunchTransport = PreferredLaunchTransport.fromStorageValue(
+						preferences[LauncherPreferencesKeys.preferredLaunchTransport]
+					),
+					perAppCoverProfiles = decodePerAppCoverProfiles(
+						preferences[LauncherPreferencesKeys.perAppCoverProfiles]
+					)
 				)
 		}.getOrElse { error ->
 			Log.w(SETTINGS_STORE_LOG_TAG, "Failed to map settings. Falling back to defaults.", error)
 			LauncherSettings()
+		}
+	}
+
+	/** Persists the preferred launch backend ([PreferredLaunchTransport]). */
+	suspend fun setPreferredLaunchTransport(transport: PreferredLaunchTransport) {
+		withContext(ioDispatcher) {
+			appContext.coverLauncherSettingsDataStore.edit { preferences ->
+				preferences[LauncherPreferencesKeys.preferredLaunchTransport] = transport.name
+			}
+		}
+	}
+
+	/** Persists or clears a per-app cover display profile (custom DPI / multiple-task flag). */
+	suspend fun setCoverAppProfile(packageName: String, profile: CoverAppProfile?) {
+		val cleanPkg = packageName.trim()
+		if (cleanPkg.isEmpty()) return
+		withContext(ioDispatcher) {
+			appContext.coverLauncherSettingsDataStore.edit { preferences ->
+				val current = decodePerAppCoverProfiles(
+					preferences[LauncherPreferencesKeys.perAppCoverProfiles]
+				).toMutableMap()
+				if (profile == null || (profile.customDpi == null && !profile.useMultipleTask)) {
+					current.remove(cleanPkg)
+				} else {
+					current[cleanPkg] = profile.copy(
+						customDpi = profile.customDpi?.coerceIn(160, 640)
+					)
+				}
+				preferences[LauncherPreferencesKeys.perAppCoverProfiles] =
+					encodePerAppCoverProfiles(current)
+			}
 		}
 	}
 
@@ -601,10 +700,33 @@ class LauncherSettingsStore(
 					preferences[LauncherPreferencesKeys.accentColor] = settings.accentColor.name
 					preferences[LauncherPreferencesKeys.panelCornerRadiusDp] =
 						normalizePanelCornerRadius(settings.panelCornerRadiusDp)
+					preferences[LauncherPreferencesKeys.notificationGlassmorphismEnabled] =
+						settings.notificationGlassmorphismEnabled
+					preferences[LauncherPreferencesKeys.hideOngoingNotifications] =
+						settings.hideOngoingNotifications
 					preferences[LauncherPreferencesKeys.dockSlotFourAllApps] = settings.dockSlotFourAllApps
 					preferences[LauncherPreferencesKeys.keyboardStrategy] = settings.keyboardStrategy.name
 					preferences[LauncherPreferencesKeys.defaultCoverAppKeyboardStrategy] =
 						settings.defaultCoverAppKeyboardStrategy.name
+					preferences[LauncherPreferencesKeys.hapticStrength] = settings.hapticStrength.name
+					preferences[LauncherPreferencesKeys.keyPressSoundEnabled] = settings.keyPressSoundEnabled
+					preferences[LauncherPreferencesKeys.suggestionStripVisible] = settings.suggestionStripVisible
+					preferences[LauncherPreferencesKeys.autocorrectEnabled] = settings.autocorrectEnabled
+					preferences[LauncherPreferencesKeys.popupKeyPreviewEnabled] = settings.popupKeyPreviewEnabled
+					preferences[LauncherPreferencesKeys.keyboardExtraHeightDp] =
+						normalizeExtraKeyHeightDp(settings.keyboardExtraHeightDp)
+					preferences[LauncherPreferencesKeys.keyboardOneHandedEnabled] = settings.keyboardOneHandedEnabled
+					preferences[LauncherPreferencesKeys.keyboardOneHandedAnchor] = settings.keyboardOneHandedAnchor.name
+					val sanitizedWidgetIds = settings.widgetIds.filter { it > 0 }.distinct()
+					if (sanitizedWidgetIds.isEmpty()) {
+						preferences.remove(LauncherPreferencesKeys.widgetIds)
+					} else {
+						preferences[LauncherPreferencesKeys.widgetIds] = sanitizedWidgetIds.joinToString(",")
+					}
+					preferences[LauncherPreferencesKeys.preferredLaunchTransport] =
+						settings.preferredLaunchTransport.name
+					preferences[LauncherPreferencesKeys.perAppCoverProfiles] =
+						encodePerAppCoverProfiles(settings.perAppCoverProfiles)
 					if (restoreKeyboardModes) {
 						preferences[LauncherPreferencesKeys.keyboardModeByPackage] =
 							JSONObject(settings.keyboardModeByPackage.mapValues { it.value.name }).toString()
@@ -1468,15 +1590,13 @@ class LauncherSettingsStore(
 			return migratedUri
 		}
 
-		val effectiveUri = migratedUri ?: storedUri
-		val effectiveParsedUri = runCatching { effectiveUri.toUri() }.getOrNull() ?: return null
 		if (parsedUri.scheme != "file") return storedUri
 
-		val path = effectiveParsedUri.path ?: return effectiveUri
+		val path = parsedUri.path ?: return storedUri
 		val file = File(path)
-		if (file.exists() && file.isFile && file.length() > 0L) return effectiveUri
+		if (file.exists() && file.isFile && file.length() > 0L) return storedUri
 
-		if (isManagedWallpaperUri(effectiveParsedUri)) {
+		if (isManagedWallpaperUri(parsedUri) || isLegacyManagedWallpaperPath(file)) {
 			val recoveredWallpaperUri = resolveLatestManagedWallpaperUri()
 			if (recoveredWallpaperUri != null) {
 				Log.w(
@@ -1495,6 +1615,10 @@ class LauncherSettingsStore(
 
 		Log.w(SETTINGS_STORE_LOG_TAG, "Stored wallpaper URI points to a missing file and was cleared.")
 		return null
+	}
+
+	private fun isLegacyManagedWallpaperPath(file: File): Boolean {
+		return isManagedWallpaperFile(file) && file.parentFile?.absolutePath == appContext.filesDir.absolutePath
 	}
 
 	/** Generates a timestamped, UUID-suffixed destination file inside [wallpaperDirectory]. */

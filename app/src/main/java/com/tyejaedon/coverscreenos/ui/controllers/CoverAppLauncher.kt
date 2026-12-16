@@ -34,6 +34,13 @@ object CoverAppLauncher {
     // Logcat tag for launch routing, lockscreen handoff, and BAL-fallback diagnostics.
     private const val LOG_TAG = "CoverAppLauncher"
 
+    /** Outcome of attempting a Background-Activity-Launch-exempt start via an AccessibilityService. */
+    internal sealed interface BalLaunchAttempt {
+        data object Dispatched : BalLaunchAttempt
+        data object NotConnected : BalLaunchAttempt
+        data class Failed(val error: Throwable) : BalLaunchAttempt
+    }
+
     /** Testable abstraction over the platform activity-launch step for a resolved display ID. */
     internal fun interface ActivityLaunchExecutor {
         fun launch(context: Context, launchIntent: Intent, launchDisplayId: Int)
@@ -65,30 +72,40 @@ object CoverAppLauncher {
         launchOptions: android.os.Bundle?,
         launchDisplayId: Int
     ) {
-        // True once our primary input accessibility service accepts the launch, skipping secondary fallbacks.
-        val dispatchedViaAccessibility = CoverInputAccessibilityService.startActivityFromAccessibilityService(
+        val inputAttempt = CoverInputAccessibilityService.startActivityDetailedFromAccessibilityService(
             launchIntent = launchIntent,
             launchOptions = launchOptions
         )
-
-        if (dispatchedViaAccessibility) {
-            logDebug("Launch dispatched via accessibility service displayId=$launchDisplayId")
-        } else if (CoverAccessibilityService.startActivityFromLauncherService(
-                launchIntent = launchIntent,
-                launchOptions = launchOptions
-            )
-        ) {
-            logDebug("Launch dispatched via launcher accessibility service displayId=$launchDisplayId")
-        } else {
-            if (!CoverInputAccessibilityService.isConnected()) {
-                logWarning(
-                    "Accessibility service not connected; falling back to direct startActivity. " +
-                        "Launch may be blocked by background-activity-launch policy."
-                )
+        when (inputAttempt) {
+            BalLaunchAttempt.Dispatched -> {
+                logDebug("Launch dispatched via accessibility service displayId=$launchDisplayId")
+                return
             }
-            context.startActivity(launchIntent, launchOptions)
-            logDebug("Launch dispatched via direct startActivity displayId=$launchDisplayId")
+            is BalLaunchAttempt.Failed -> throw inputAttempt.error
+            BalLaunchAttempt.NotConnected -> Unit
         }
+
+        val launcherAttempt = CoverAccessibilityService.startActivityDetailedFromLauncherService(
+            launchIntent = launchIntent,
+            launchOptions = launchOptions
+        )
+        when (launcherAttempt) {
+            BalLaunchAttempt.Dispatched -> {
+                logDebug("Launch dispatched via launcher accessibility service displayId=$launchDisplayId")
+                return
+            }
+            is BalLaunchAttempt.Failed -> throw launcherAttempt.error
+            BalLaunchAttempt.NotConnected -> Unit
+        }
+
+        if (!CoverInputAccessibilityService.isConnected()) {
+            logWarning(
+                "Accessibility service not connected; falling back to direct startActivity. " +
+                    "Launch may be blocked by background-activity-launch policy."
+            )
+        }
+        context.startActivity(launchIntent, launchOptions)
+        logDebug("Launch dispatched via direct startActivity displayId=$launchDisplayId")
     }
 
     /**
@@ -114,13 +131,16 @@ object CoverAppLauncher {
     fun launchPackageOnDisplay(
         context: Context,
         packageName: String,
-        displayId: Int?
+        displayId: Int?,
+        suppressOverlayViaService: Boolean = true
     ): Boolean {
         return launchPackageOnDisplay(
             context = context,
             packageName = packageName,
             displayId = displayId,
-            activityLaunchExecutor = defaultActivityLaunchExecutor
+            activityLaunchExecutor = defaultActivityLaunchExecutor,
+            skipUnlockChallenge = false,
+            suppressOverlayViaService = suppressOverlayViaService
         )
     }
 
@@ -131,13 +151,16 @@ object CoverAppLauncher {
     fun launchIntentOnDisplay(
         context: Context,
         intent: Intent,
-        displayId: Int? = null
+        displayId: Int? = null,
+        suppressOverlayViaService: Boolean = false
     ): Boolean {
         return launchIntentOnDisplay(
             context = context,
             intent = intent,
             displayId = displayId,
-            activityLaunchExecutor = defaultActivityLaunchExecutor
+            activityLaunchExecutor = defaultActivityLaunchExecutor,
+            skipUnlockChallenge = false,
+            suppressOverlayViaService = suppressOverlayViaService
         )
     }
 
@@ -150,19 +173,22 @@ object CoverAppLauncher {
         intent: Intent,
         displayId: Int? = null,
         activityLaunchExecutor: ActivityLaunchExecutor = defaultActivityLaunchExecutor,
-        skipUnlockChallenge: Boolean = false
+        skipUnlockChallenge: Boolean = false,
+        suppressOverlayViaService: Boolean = false
     ): Boolean {
         val targetDisplayId = resolveLaunchDisplayId(context = context, displayId = displayId)
         val packageName = runCatching { intent.`package` ?: intent.component?.packageName }.getOrNull()
 
         if (!skipUnlockChallenge && isDeviceLocked(context)) {
             logDebug("Device locked; delegating to unlock bridge for intent=$intent")
+            PendingUnlockIntentStore.stage(packageName = packageName, intent = intent)
             val bridgeStarted = UnlockBridgeActivity.startUnlockRequest(
                 context = context,
                 packageName = packageName,
                 displayId = targetDisplayId
             )
             if (!bridgeStarted) {
+                PendingUnlockIntentStore.clear()
                 logWarning("Unlock bridge unavailable; intent launch deferred")
             }
             return false
@@ -174,6 +200,13 @@ object CoverAppLauncher {
 
         return try {
             activityLaunchExecutor.launch(context, launchIntent, targetDisplayId)
+            if (suppressOverlayViaService) {
+                val hideIntent = ForegroundService.createHideOverlayIntent(
+                    context,
+                    packageName ?: context.packageName
+                )
+                runCatching { context.startService(hideIntent) }
+            }
             true
         } catch (e: Exception) {
             logWarning("Failed to launch intent on display $targetDisplayId: ${e.message}")
@@ -209,7 +242,8 @@ object CoverAppLauncher {
         packageName: String,
         displayId: Int?,
         activityLaunchExecutor: ActivityLaunchExecutor,
-        skipUnlockChallenge: Boolean = false
+        skipUnlockChallenge: Boolean = false,
+        suppressOverlayViaService: Boolean = true
     ): Boolean {
         logDebug(
             "Launch requested package=$packageName displayId=$displayId " +
@@ -281,8 +315,10 @@ object CoverAppLauncher {
             )
 
             // Suppress the overlay UI so the launched cover app receives input focus.
-            val hideIntent = ForegroundService.createHideOverlayIntent(context, packageName)
-            runCatching { context.startService(hideIntent) }
+            if (suppressOverlayViaService) {
+                val hideIntent = ForegroundService.createHideOverlayIntent(context, packageName)
+                runCatching { context.startService(hideIntent) }
+            }
             true
         } catch (error: ActivityNotFoundException) {
             logWarning("Launch target missing for $packageName on display $launchDisplayId: ${error.message}")
@@ -390,18 +426,33 @@ object CoverAppLauncher {
      * Resolves the destination display ID in priority order: explicit valid [displayId],
      * [Context.getDisplay] (for display-scoped contexts), or [DisplayManager] default display.
      */
+    /**
+     * Resolves a secondary cover display ID without falling back to [Display.DEFAULT_DISPLAY].
+     */
+    internal fun resolveStrictCoverDisplayId(context: Context, displayId: Int?): Int? {
+        if (displayId != null && displayId != Display.INVALID_DISPLAY && displayId != Display.DEFAULT_DISPLAY) {
+            return displayId
+        }
+        val coverDisplayId = runCatching {
+            com.tyejaedon.coverscreenos.helpers.CoverDisplayHelper(context).getCoverDisplayId()
+        }.getOrNull()
+        if (coverDisplayId != null && coverDisplayId != Display.INVALID_DISPLAY && coverDisplayId != Display.DEFAULT_DISPLAY) {
+            return coverDisplayId
+        }
+        val contextDisplayId = runCatching { context.display.displayId }.getOrNull()
+        if (contextDisplayId != null && contextDisplayId != Display.INVALID_DISPLAY && contextDisplayId != Display.DEFAULT_DISPLAY) {
+            return contextDisplayId
+        }
+        return null
+    }
+
+    /**
+     * Resolves the destination display ID in priority order: explicit valid [displayId],
+     * [CoverDisplayHelper.getCoverDisplayId], non-default [Context.getDisplay], or [DisplayManager] default display.
+     */
     internal fun resolveLaunchDisplayId(context: Context, displayId: Int?): Int {
         if (displayId != null && displayId != Display.INVALID_DISPLAY) {
             return displayId
-        }
-
-        // Display ID attached directly to a display-scoped Context (such as the cover overlay window).
-        val contextDisplayId = runCatching {
-            context.display.displayId
-        }.getOrNull()
-
-        if (contextDisplayId != null && contextDisplayId != Display.INVALID_DISPLAY) {
-            return contextDisplayId
         }
 
         val coverDisplayId = runCatching {
@@ -409,6 +460,18 @@ object CoverAppLauncher {
         }.getOrNull()
         if (coverDisplayId != null && coverDisplayId != Display.INVALID_DISPLAY) {
             return coverDisplayId
+        }
+
+        // Only trust context.display when it is non-default (so Service/MainActivity contexts at
+        // displayId=0 never shadow an active cover display).
+        val contextDisplayId = runCatching {
+            context.display.displayId
+        }.getOrNull()
+        if (contextDisplayId != null &&
+            contextDisplayId != Display.INVALID_DISPLAY &&
+            contextDisplayId != Display.DEFAULT_DISPLAY
+        ) {
+            return contextDisplayId
         }
 
         // Last-resort DisplayManager lookup for Display.DEFAULT_DISPLAY if no cover/context display is set.
@@ -435,9 +498,9 @@ object CoverAppLauncher {
     private fun isDeviceLocked(context: Context): Boolean {
         // Android's lockscreen service, checked before launching so locked taps route via UnlockBridgeActivity.
         val keyguardManager = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-        return keyguardManager?.isDeviceLocked
-            ?: keyguardManager?.isKeyguardLocked
-            ?: false
+        if (keyguardManager == null) return false
+        return runCatching { keyguardManager.isDeviceLocked }.getOrDefault(false) ||
+            runCatching { keyguardManager.isKeyguardLocked }.getOrDefault(false)
     }
 
 

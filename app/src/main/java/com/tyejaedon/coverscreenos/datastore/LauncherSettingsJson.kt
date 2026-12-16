@@ -52,6 +52,21 @@ internal object LauncherSettingsJson {
         put("keyboardOneHandedEnabled", settings.keyboardOneHandedEnabled)
         put("keyboardOneHandedAnchor", settings.keyboardOneHandedAnchor.name)
         put("widgetIds", JSONArray(settings.widgetIds))
+        put("preferredLaunchTransport", settings.preferredLaunchTransport.name)
+        put(
+            "perAppCoverProfiles",
+            JSONObject().apply {
+                settings.perAppCoverProfiles.forEach { (pkg, profile) ->
+                    put(
+                        pkg,
+                        JSONObject().apply {
+                            profile.customDpi?.let { put("customDpi", it) }
+                            put("useMultipleTask", profile.useMultipleTask)
+                        }
+                    )
+                }
+            }
+        )
     }.toString(2)
 
     /**
@@ -140,6 +155,22 @@ internal object LauncherSettingsJson {
             val arr = json.getJSONArray("widgetIds")
             List(arr.length()) { arr.getInt(it) }
         } else emptyList()
+        val decodedProfiles = if (json.has("perAppCoverProfiles")) {
+            val obj = json.getJSONObject("perAppCoverProfiles")
+            obj.keys().asSequence().mapNotNull { pkg ->
+                require(pkg.isNotBlank()) { "Empty cover profile package" }
+                val entry = obj.optJSONObject(pkg) ?: return@mapNotNull null
+                val dpi = if (entry.has("customDpi") && !entry.isNull("customDpi")) {
+                    entry.getInt("customDpi").also { require(it in 160..640) { "Invalid custom DPI" } }
+                } else {
+                    null
+                }
+                pkg to CoverAppProfile(
+                    customDpi = dpi,
+                    useMultipleTask = entry.optBoolean("useMultipleTask", false)
+                )
+            }.toMap()
+        } else emptyMap()
         return LauncherSettings(
             dockPackages = dock,
             wallpaperUri = if (json.isNull("wallpaperUri")) null else json.getString("wallpaperUri"),
@@ -177,7 +208,13 @@ internal object LauncherSettingsJson {
             keyboardExtraHeightDp = if (json.has("keyboardExtraHeightDp")) json.getDouble("keyboardExtraHeightDp").toFloat() else COMPACT_EXTRA_KEY_HEIGHT_DP,
             keyboardOneHandedEnabled = if (json.has("keyboardOneHandedEnabled")) json.getBoolean("keyboardOneHandedEnabled") else false,
             keyboardOneHandedAnchor = if (json.has("keyboardOneHandedAnchor")) enumValue(json.getString("keyboardOneHandedAnchor")) else KeyboardAnchor.Left,
-            widgetIds = decodedWidgetIds
+            widgetIds = decodedWidgetIds,
+            preferredLaunchTransport = if (json.has("preferredLaunchTransport")) {
+                enumValue(json.getString("preferredLaunchTransport"))
+            } else {
+                PreferredLaunchTransport.AUTO
+            },
+            perAppCoverProfiles = decodedProfiles
         )
     }
 

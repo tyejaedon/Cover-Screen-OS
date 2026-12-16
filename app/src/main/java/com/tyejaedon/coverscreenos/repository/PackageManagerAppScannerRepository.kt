@@ -1,22 +1,30 @@
 package com.tyejaedon.coverscreenos.repository
 
+import android.content.ComponentName
 import android.content.Context
-import android.content.pm.PackageManager
 import android.content.Intent
+import android.content.pm.LauncherActivityInfo
+import android.content.pm.LauncherApps
+import android.content.pm.PackageManager
+import android.os.Parcel
+import android.os.Process
 import android.os.SystemClock
+import android.os.UserHandle
+import android.os.UserManager
 import com.tyejaedon.coverscreenos.models.AppModel
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Repository that queries Android's [PackageManager] for user-launchable applications to populate
- * the cover-screen app drawer and dock picker.
+ * Repository that queries Android's [LauncherApps] (multi-profile aware: primary, Work Profile,
+ * Private Space, Samsung Dual Messenger) with [PackageManager] fallback for user-launchable
+ * applications populating the cover-screen app drawer and dock picker.
  *
  * Metadata-only scans (`includeIcons = false`) share a process-wide in-memory TTL cache so repeated
  * opens remain fast without retaining heavy icon [android.graphics.drawable.Drawable] instances.
  *
- * @param context Android context used to access [PackageManager].
+ * @param context Android context used to access [LauncherApps], [UserManager], and [PackageManager].
  * @param ioDispatcher Dispatcher on which IPC-heavy package queries run (defaults to [Dispatchers.IO]).
  * @param elapsedRealtimeProvider Monotonic clock supplier (injectable for deterministic unit tests).
  */
@@ -30,27 +38,47 @@ class PackageManagerAppScannerRepository(
 ) {
 
     /** Process-wide short-lived cache for icon-less app metadata scans. */
-    private companion object {
+    companion object {
         // Cache freshness window (2 minutes) so repeated drawer opens avoid redundant IPC calls.
         private const val APP_SCAN_CACHE_TTL_MS = 120_000L
         // Synchronization monitor protecting cachedApps and cachedAtElapsedMs across coroutine threads.
         private val cacheLock = Any()
         // Shared icon-less app list cached across screens without pinning heavy Drawables in memory.
+        @JvmStatic
         private var cachedApps: List<AppModel>? = null
         // Monotonic elapsedRealtime timestamp marking when cachedApps was last refreshed.
+        @JvmStatic
         private var cachedAtElapsedMs: Long = 0L
+
+        /** Clears the shared metadata cache (e.g., on package install/uninstall/profile change). */
+        fun invalidateCache() {
+            synchronized(cacheLock) {
+                cachedApps = null
+                cachedAtElapsedMs = 0L
+            }
+        }
+
+        /** Extracts the integer Android userId from a [UserHandle] via its Parcel wire representation. */
+        internal fun extractUserId(userHandle: UserHandle): Int {
+            return runCatching {
+                val parcel = Parcel.obtain()
+                try {
+                    userHandle.writeToParcel(parcel, 0)
+                    parcel.setDataPosition(0)
+                    parcel.readInt()
+                } finally {
+                    parcel.recycle()
+                }
+            }.getOrDefault(0)
+        }
     }
 
     /**
-     * Queries installed launcher activities via [PackageManager.queryIntentActivities] and returns
+     * Queries installed launcher activities across accessible user profiles via [LauncherApps]
+     * (falling back to [PackageManager.queryIntentActivities] when unavailable) and returns
      * deduplicated [AppModel] entries sorted alphabetically by display label.
-     *
-     * @param includeIcons When `true`, resolves each app's icon via [PackageManager.getApplicationIcon]
-     * (bypassing the shared metadata cache so icon drawables are never pinned statically). When `false`,
-     * returns cached results if within [APP_SCAN_CACHE_TTL_MS].
      */
     suspend fun scanInstalledApplications(includeIcons: Boolean = false): List<AppModel> = withContext(ioDispatcher) {
-        // Current monotonic clock reading used to test cache expiration safely across clock changes.
         val now = elapsedRealtimeProvider()
         if (!includeIcons) {
             synchronized(cacheLock) {
@@ -61,48 +89,20 @@ class PackageManagerAppScannerRepository(
             }
         }
 
-        // Android PackageManager IPC handle for inspecting installed apps and icons.
-        val packageManager = context.packageManager
-        // Standard launcher Intent filter matching apps that declare an entry point icon in home screens.
-        val launcherIntent = Intent(Intent.ACTION_MAIN).apply {
-            addCategory(Intent.CATEGORY_LAUNCHER)
-        }
-        // Raw list of launchable Activity entries returned by Android's package registry.
-        val launcherActivities = packageManager.queryIntentActivities(
-            launcherIntent,
-            PackageManager.ResolveInfoFlags.of(0)
+        val selfPackageName = runCatching { context.packageName }.getOrNull()
+        val multiProfileApps = scanViaLauncherApps(
+            includeIcons = includeIcons,
+            selfPackageName = selfPackageName
         )
 
-        // Generic Android fallback icon used only if loading a specific app's icon throws.
-        val defaultIcon = if (includeIcons) packageManager.defaultActivityIcon else null
-
-        // Deduplicated, alphabetically sorted app descriptors returned to the launcher/dock UI.
-        val scannedApps = launcherActivities
-            .asSequence()
-            .mapNotNull { resolveInfo ->
-                val appInfo = resolveInfo.activityInfo?.applicationInfo ?: return@mapNotNull null
-                val packageName = appInfo.packageName
-                val resolvedIcon = if (includeIcons) {
-                    runCatching {
-                        packageManager.getApplicationIcon(packageName)
-                    }.getOrDefault(defaultIcon)
-                } else {
-                    null
-                }
-
-                AppModel(
-                    name = packageManager.getApplicationLabel(appInfo).toString(),
-                    packageName = packageName,
-                    iconDrawable = resolvedIcon
-                )
-            }
-            // Collapse packages exposing multiple launcher activities into one drawer entry.
-            .distinctBy { model -> model.packageName }
-            .sortedWith(
-                compareBy<AppModel, String>(String.CASE_INSENSITIVE_ORDER) { it.name }
-                    .thenBy { it.name }
+        val scannedApps = if (multiProfileApps != null) {
+            multiProfileApps
+        } else {
+            scanViaPackageManager(
+                includeIcons = includeIcons,
+                selfPackageName = selfPackageName
             )
-            .toList()
+        }
 
         if (!includeIcons) {
             synchronized(cacheLock) {
@@ -114,5 +114,126 @@ class PackageManagerAppScannerRepository(
         scannedApps
     }
 
+    private fun scanViaLauncherApps(
+        includeIcons: Boolean,
+        selfPackageName: String?
+    ): List<AppModel>? {
+        val launcherApps = runCatching {
+            context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
+        }.getOrNull() ?: return null
+        val userManager = runCatching {
+            context.getSystemService(Context.USER_SERVICE) as? UserManager
+        }.getOrNull()
+        val myProfile = runCatching { Process.myUserHandle() }.getOrNull()
+        val profiles = runCatching { userManager?.userProfiles }.getOrNull()
+            ?.takeIf { it.isNotEmpty() }
+            ?: listOfNotNull(myProfile)
+        if (profiles.isEmpty()) return null
+
+        val primaryUserId = myProfile?.let(::extractUserId) ?: 0
+        val collected = mutableListOf<AppModel>()
+        val seenKeys = HashSet<String>()
+
+        for (profile in profiles) {
+            val userId = extractUserId(profile)
+            val isWorkProfile = userId != primaryUserId
+            val activities: List<LauncherActivityInfo> = runCatching {
+                launcherApps.getActivityList(null, profile)
+            }.getOrDefault(emptyList())
+
+            for (info in activities) {
+                val component = info.componentName
+                val pkg = component.packageName
+                if (pkg == selfPackageName) continue
+
+                val dedupKey = "$userId|$pkg|${component.className}"
+                if (!seenKeys.add(dedupKey)) continue
+
+                val baseLabel = runCatching { info.label?.toString()?.trim() }.getOrNull()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: pkg
+                val displayLabel = if (isWorkProfile) "$baseLabel (Work)" else baseLabel
+                val icon = if (includeIcons) {
+                    runCatching { info.getBadgedIcon(0) }.getOrNull()
+                } else {
+                    null
+                }
+
+                collected += AppModel(
+                    name = displayLabel,
+                    packageName = pkg,
+                    iconDrawable = icon,
+                    userId = userId,
+                    componentName = component,
+                    isWorkProfile = isWorkProfile
+                )
+            }
+        }
+
+        // If LauncherApps returned nothing (e.g. unstubbed test environment), fall back to PackageManager.
+        if (collected.isEmpty()) return null
+
+        return collected.sortedWith(
+            compareBy<AppModel, String>(String.CASE_INSENSITIVE_ORDER) { it.name }
+                .thenBy { it.name }
+                .thenBy { it.userId }
+        )
+    }
+
+    private fun scanViaPackageManager(
+        includeIcons: Boolean,
+        selfPackageName: String?
+    ): List<AppModel> {
+        val packageManager = context.packageManager
+        val launcherIntent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+        }
+        val launcherActivities = packageManager.queryIntentActivities(
+            launcherIntent,
+            PackageManager.ResolveInfoFlags.of(0)
+        )
+        val defaultIcon = if (includeIcons) packageManager.defaultActivityIcon else null
+
+        return launcherActivities
+            .asSequence()
+            .mapNotNull { resolveInfo ->
+                val activityInfo = resolveInfo.activityInfo ?: return@mapNotNull null
+                val appInfo = activityInfo.applicationInfo ?: return@mapNotNull null
+                val packageName = appInfo.packageName
+                if (packageName == selfPackageName) return@mapNotNull null
+
+                val resolvedIcon = if (includeIcons) {
+                    runCatching {
+                        resolveInfo.loadIcon(packageManager)
+                    }.getOrElse {
+                        runCatching { packageManager.getApplicationIcon(packageName) }
+                            .getOrDefault(defaultIcon)
+                    }
+                } else {
+                    null
+                }
+
+                val label = runCatching { resolveInfo.loadLabel(packageManager).toString() }
+                    .getOrNull()
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: packageManager.getApplicationLabel(appInfo).toString()
+
+                AppModel(
+                    name = label,
+                    packageName = packageName,
+                    iconDrawable = resolvedIcon,
+                    userId = 0,
+                    componentName = ComponentName(packageName, activityInfo.name),
+                    isWorkProfile = false
+                )
+            }
+            .distinctBy { model -> "${model.packageName}|${model.componentName?.className.orEmpty()}" }
+            .sortedWith(
+                compareBy<AppModel, String>(String.CASE_INSENSITIVE_ORDER) { it.name }
+                    .thenBy { it.name }
+            )
+            .toList()
+    }
 }
 

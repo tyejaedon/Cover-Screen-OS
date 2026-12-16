@@ -42,14 +42,17 @@ object WallpaperMediaLimits {
     const val MIN_FRAME_DELAY_MS = 34
     /** Recognized ISO BMFF `ftyp` major brand codes for MP4/M4V video files. */
     private val mp4Brands = setOf("isom", "iso2", "iso5", "iso6", "mp41", "mp42", "avc1", "dash", "M4V ")
+    /** Recognized ISO BMFF `ftyp` major brand codes for static HEIF/HEIC/AVIF images. */
+    private val heifImageBrands = setOf("heic", "heix", "hevc", "hevx", "mif1", "msf1", "avif", "avis")
     /** Video codec MIME types supported across Android hardware/software decoders. */
     private val supportedVideoCodecs = setOf("video/avc", "video/hevc", "video/vp9")
 
     /**
      * Classifies media from its leading file header bytes rather than trusting URI extensions.
      *
-     * Checks GIF (`GIF87a`/`GIF89a`), ISO BMFF `ftyp` MP4 boxes, and Matroska/WebM EBML headers
-     * (`0x1A 0x45 0xDF 0xA3`), falling back to [WallpaperMediaType.IMAGE] for bitmap decoders.
+     * Checks GIF (`GIF87a`/`GIF89a`), ISO BMFF `ftyp` boxes (distinguishing HEIC/AVIF images
+     * from MP4 videos), and Matroska/WebM EBML headers (`0x1A 0x45 0xDF 0xA3`), falling back
+     * to [WallpaperMediaType.IMAGE] for bitmap decoders.
      *
      * @throws IllegalArgumentException if an MP4/EBML header uses an unsupported video container brand.
      */
@@ -60,7 +63,11 @@ object WallpaperMediaLimits {
         }
         // ISO Base Media File Format: bytes 4..7 hold box type "ftyp" and 8..11 hold major brand.
         if (prefix.size >= 8 && prefix.copyOfRange(4, 8).decodeToString() == "ftyp") {
-            require(prefix.size >= 12 && prefix.copyOfRange(8, 12).decodeToString() in mp4Brands) {
+            val brand = if (prefix.size >= 12) prefix.copyOfRange(8, 12).decodeToString() else ""
+            if (brand in heifImageBrands) {
+                return WallpaperMediaType.IMAGE
+            }
+            require(brand in mp4Brands) {
                 "Video container is unsupported. Choose MP4 or WebM."
             }
             return WallpaperMediaType.VIDEO
