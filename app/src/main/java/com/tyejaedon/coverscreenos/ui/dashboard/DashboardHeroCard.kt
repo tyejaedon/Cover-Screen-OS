@@ -15,15 +15,18 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.tyejaedon.coverscreenos.launch.CoverLaunchTransportRouter
 
 /**
  * Expandable summary card on [DashboardScreen] displaying overall [DashboardStatus], required
@@ -97,7 +100,15 @@ fun DashboardHeroCard(state: DashboardState, modifier: Modifier = Modifier) {
  */
 @Composable
 fun DashboardStatusDetails(state: DashboardState) {
+    val context = LocalContext.current
+    val transportRouter = remember(context) { CoverLaunchTransportRouter.getOrCreate(context) }
+    val transportStatus by transportRouter.status.collectAsState()
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            "Launch engine: ${transportStatus.activeTier.displayName}" +
+                if (transportStatus.isPrivilegedReady) " (Unlimited)" else " (MultiStar 50-app limit may apply)",
+            style = MaterialTheme.typography.bodyMedium
+        )
         Text(
             "Missing: ${state.permissions.missing.joinToString().ifEmpty { "None" }}",
             style = MaterialTheme.typography.bodyMedium
