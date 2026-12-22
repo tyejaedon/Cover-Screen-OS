@@ -17,6 +17,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -57,12 +58,12 @@ class AdbWirelessLaunchTransport(
     init {
         scope.launch {
             nsdDiscovery.pairingEndpoint.collect { endpoint ->
-                _state.value = _state.value.copy(pairingEndpoint = endpoint)
+                _state.update { it.copy(pairingEndpoint = endpoint) }
             }
         }
         scope.launch {
             nsdDiscovery.connectEndpoint.collect { endpoint ->
-                _state.value = _state.value.copy(connectEndpoint = endpoint)
+                _state.update { it.copy(connectEndpoint = endpoint) }
             }
         }
         scope.launch {
@@ -72,10 +73,12 @@ class AdbWirelessLaunchTransport(
 
     suspend fun refreshVaultState(): AdbVaultSnapshot {
         val snapshot = keyVault.readSnapshot()
-        _state.value = _state.value.copy(
-            vaultSnapshot = snapshot,
-            isConnected = shellSession.isConnected
-        )
+        _state.update {
+            it.copy(
+                vaultSnapshot = snapshot,
+                isConnected = shellSession.isConnected
+            )
+        }
         return snapshot
     }
 
@@ -86,12 +89,12 @@ class AdbWirelessLaunchTransport(
     fun startPairingFlow() {
         nsdDiscovery.startPairingDiscovery()
         nsdDiscovery.startConnectDiscovery()
-        _state.value = _state.value.copy(isPairingDiscoveryActive = true, lastError = null)
+        _state.update { it.copy(isPairingDiscoveryActive = true, lastError = null) }
     }
 
     fun stopPairingFlow() {
         nsdDiscovery.stopPairingDiscovery()
-        _state.value = _state.value.copy(isPairingDiscoveryActive = false)
+        _state.update { it.copy(isPairingDiscoveryActive = false) }
     }
 
     suspend fun submitPairingCode(code: String): AdbPairingClient.PairingResult {
@@ -108,7 +111,7 @@ class AdbWirelessLaunchTransport(
             ?: return AdbPairingClient.PairingResult.Failed(
                 "Wireless pairing service not found. Keep 'Pair device with pairing code' open."
             ).also { err ->
-                _state.value = _state.value.copy(lastError = err.reason)
+                _state.update { it.copy(lastError = err.reason) }
             }
 
         val result = pairingClient.pair(
@@ -123,7 +126,7 @@ class AdbWirelessLaunchTransport(
                 ensureConnected()
             }
             is AdbPairingClient.PairingResult.Failed -> {
-                _state.value = _state.value.copy(lastError = result.reason)
+                _state.update { it.copy(lastError = result.reason) }
             }
         }
         return result
@@ -137,7 +140,7 @@ class AdbWirelessLaunchTransport(
         val snapshot = refreshVaultState()
         if (!snapshot.isPaired) return false
 
-        _state.value = _state.value.copy(isConnecting = true, lastError = null)
+        _state.update { it.copy(isConnecting = true, lastError = null) }
         try {
             // Fast path: cached (host, port) from last successful session.
             val cachedHost = snapshot.lastHost
@@ -145,37 +148,43 @@ class AdbWirelessLaunchTransport(
             if (cachedHost != null && cachedPort != null) {
                 if (shellSession.connect(cachedHost, cachedPort)) {
                     keyVault.updateLastEndpoint(cachedHost, cachedPort)
-                    _state.value = _state.value.copy(isConnected = true, isConnecting = false)
+                    _state.update { it.copy(isConnected = true, isConnecting = false) }
                     touchIdleTimer()
                     return true
                 }
             }
 
-            // Recovery path: NsdManager `_adb-tls-connect._tcp` resolution for rotated ports.
-            val discovered = nsdDiscovery.resolveConnectEndpoint(timeoutMs = 1_500L)
+            // Recovery path: fresh NsdManager `_adb-tls-connect._tcp` resolution for rotated ports.
+            val discovered = nsdDiscovery.resolveConnectEndpoint(timeoutMs = 1_500L, forceRefresh = true)
             if (discovered != null && shellSession.connect(discovered.host, discovered.port)) {
                 keyVault.updateLastEndpoint(discovered.host, discovered.port)
-                _state.value = _state.value.copy(
-                    isConnected = true,
-                    isConnecting = false,
-                    connectEndpoint = discovered
-                )
+                _state.update {
+                    it.copy(
+                        isConnected = true,
+                        isConnecting = false,
+                        connectEndpoint = discovered
+                    )
+                }
                 touchIdleTimer()
                 return true
             }
 
-            _state.value = _state.value.copy(
-                isConnected = false,
-                isConnecting = false,
-                lastError = "Wireless Debugging offline or disabled in Developer Options."
-            )
+            _state.update {
+                it.copy(
+                    isConnected = false,
+                    isConnecting = false,
+                    lastError = "Wireless Debugging offline or disabled in Developer Options."
+                )
+            }
             return false
         } catch (e: Exception) {
-            _state.value = _state.value.copy(
-                isConnected = false,
-                isConnecting = false,
-                lastError = e.message ?: "Connection failed"
-            )
+            _state.update {
+                it.copy(
+                    isConnected = false,
+                    isConnecting = false,
+                    lastError = e.message ?: "Connection failed"
+                )
+            }
             return false
         }
     }
@@ -194,7 +203,7 @@ class AdbWirelessLaunchTransport(
         idleCloseJob?.cancel()
         scope.launch {
             shellSession.closeGracefully()
-            _state.value = _state.value.copy(isConnected = false)
+            _state.update { it.copy(isConnected = false) }
         }
     }
 
@@ -252,12 +261,12 @@ class AdbWirelessLaunchTransport(
         val result = shellSession.executePipelined(
             command = command,
             reconnectOnFailure = {
-                nsdDiscovery.resolveConnectEndpoint(timeoutMs = 1_500L)?.also { endpoint ->
+                nsdDiscovery.resolveConnectEndpoint(timeoutMs = 1_500L, forceRefresh = true)?.also { endpoint ->
                     keyVault.updateLastEndpoint(endpoint.host, endpoint.port)
                 }
             }
         )
-        _state.value = _state.value.copy(isConnected = shellSession.isConnected)
+        _state.update { it.copy(isConnected = shellSession.isConnected) }
         if (result != null) touchIdleTimer()
         return result
     }
@@ -267,7 +276,7 @@ class AdbWirelessLaunchTransport(
         idleCloseJob = scope.launch {
             delay(IDLE_DISCONNECT_MS)
             shellSession.closeGracefully()
-            _state.value = _state.value.copy(isConnected = false)
+            _state.update { it.copy(isConnected = false) }
         }
     }
 

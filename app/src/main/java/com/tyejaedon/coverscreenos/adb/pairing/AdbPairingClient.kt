@@ -212,6 +212,11 @@ class AdbPairingClient(
                 private val alias = "csos-adb-client"
                 override fun getClientAliases(keyType: String?, issuers: Array<out Principal>?): Array<String> = arrayOf(alias)
                 override fun chooseClientAlias(keyType: Array<out String>?, issuers: Array<out Principal>?, socket: java.net.Socket?): String = alias
+                override fun chooseEngineClientAlias(
+                    keyType: Array<out String>?,
+                    issuers: Array<out Principal>?,
+                    engine: javax.net.ssl.SSLEngine?
+                ): String = alias
                 override fun getServerAliases(keyType: String?, issuers: Array<out Principal>?): Array<String>? = null
                 override fun chooseServerAlias(keyType: String?, issuers: Array<out Principal>?, socket: java.net.Socket?): String? = null
                 override fun getCertificateChain(alias: String?): Array<X509Certificate> = arrayOf(credentials.certificate)

@@ -22,6 +22,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -35,6 +36,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.tyejaedon.coverscreenos.adb.pairing.AdbPairingClient
 import com.tyejaedon.coverscreenos.datastore.LauncherSettings
 import com.tyejaedon.coverscreenos.datastore.LauncherSettingsStore
@@ -53,6 +57,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun UnlimitedLaunchCard(modifier: Modifier = Modifier) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val router = remember(context) { CoverLaunchTransportRouter.getOrCreate(context) }
     val settingsStore = remember(context) { LauncherSettingsStore(context.applicationContext) }
@@ -65,6 +70,19 @@ fun UnlimitedLaunchCard(modifier: Modifier = Modifier) {
     var showInlinePinBox by remember { mutableStateOf(false) }
     var feedbackMessage by remember { mutableStateOf<String?>(null) }
     var freeformConflict by remember { mutableStateOf<Boolean?>(null) }
+
+    DisposableEffect(lifecycleOwner, router) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                router.refreshStatus()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            router.stopWirelessPairing()
+        }
+    }
 
     LaunchedEffect(status.isPrivilegedReady) {
         router.refreshStatus()
@@ -272,7 +290,9 @@ fun UnlimitedLaunchCard(modifier: Modifier = Modifier) {
             )
         }
 
-        if (status.adbPaired || adbState.vaultSnapshot.hasIdentity) {
+        if (status.adbPaired || adbState.vaultSnapshot.hasIdentity || adbState.vaultSnapshot.keystoreInvalidated) {
+            val peerCount = adbState.vaultSnapshot.trustedPeers.size
+            val peerLabel = if (peerCount == 1) "1 peer pinned" else "$peerCount peers pinned"
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -280,7 +300,8 @@ fun UnlimitedLaunchCard(modifier: Modifier = Modifier) {
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Security,
@@ -288,7 +309,7 @@ fun UnlimitedLaunchCard(modifier: Modifier = Modifier) {
                         tint = OneUITheme.colors.textSecondary
                     )
                     Text(
-                        text = "Hardware Keystore vault (${adbState.vaultSnapshot.trustedPeers.size} peer pinned)",
+                        text = "Hardware Keystore vault ($peerLabel)",
                         style = OneUITheme.typography.bodyMedium,
                         color = OneUITheme.colors.textSecondary
                     )
