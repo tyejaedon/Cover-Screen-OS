@@ -35,5 +35,5 @@ jobs:
           chmod +x ./gradlew
           ./gradlew :app:testDebugUnitTest :keyboard-floris:testDebugUnitTest
 
-      - name: Run Android Lint & assemble debug APK
-        run: ./gradlew :app:lintDebug :app:assembleDebug
+      - name: Run Android Lint & assemble debug/release APKs
+        run: ./gradlew :app:lintDebug :app:assembleDebug :app:assembleRelease
