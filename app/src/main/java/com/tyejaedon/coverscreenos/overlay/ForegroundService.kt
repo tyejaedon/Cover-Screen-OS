@@ -1884,8 +1884,7 @@ class ForegroundService : Service() {
 
     private fun hasActiveNativeRecentsWindow(): Boolean {
         val latestClass = CoverAccessibilityService.currentForegroundClassName()
-        if (CoverHomeSurfaceMatcher.isRecentsSurfaceClassName(latestClass)) return true
-        return hasAnyLiveUserAppWindow()
+        return CoverHomeSurfaceMatcher.isRecentsSurfaceClassName(latestClass)
     }
 
     private fun trackAlarmPassthrough(packageName: String) {

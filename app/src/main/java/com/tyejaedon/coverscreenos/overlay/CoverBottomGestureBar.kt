@@ -124,6 +124,7 @@ internal class BottomBarGestureRecognizer(
         totalDx += dx
         totalDy += dy
         lastSpeedPxPerSec = instantaneousSpeedPxPerSec.coerceAtLeast(0f)
+        lastMoveElapsedMs = android.os.SystemClock.elapsedRealtime()
 
         if (!lockedVerticalUp && -totalDy >= swipeUpThresholdPx && abs(totalDy) >= abs(totalDx)) {
             lockedVerticalUp = true
@@ -142,15 +143,18 @@ internal class BottomBarGestureRecognizer(
         return BottomBarGestureResult.NONE
     }
 
+    private var lastMoveElapsedMs: Long = 0L
+
     /**
      * Evaluates whether a held upward gesture should promote to [BottomBarGestureResult.RECENTS_HOLD].
-     * Returns `null` if the finger is still above threshold but moving too fast (caller should poll
-     * briefly), [BottomBarGestureResult.RECENTS_HOLD] when stationary, or [BottomBarGestureResult.NONE]
+     * Returns `null` if the finger is still actively moving fast (caller should poll briefly),
+     * [BottomBarGestureResult.RECENTS_HOLD] when stationary, or [BottomBarGestureResult.NONE]
      * if no longer eligible.
      */
-    fun evaluateHoldTimeout(): BottomBarGestureResult? {
+    fun evaluateHoldTimeout(nowElapsedMs: Long = android.os.SystemClock.elapsedRealtime()): BottomBarGestureResult? {
         if (gestureHandled || !lockedVerticalUp) return BottomBarGestureResult.NONE
-        if (lastSpeedPxPerSec > maxHoldDriftSpeedPxPerSec) {
+        val stationaryForMs = (nowElapsedMs - lastMoveElapsedMs).coerceAtLeast(0L)
+        if (lastSpeedPxPerSec > maxHoldDriftSpeedPxPerSec && stationaryForMs < 120L) {
             // Finger is still actively sweeping upward; wait briefly for dwell before firing Recents.
             return null
         }
