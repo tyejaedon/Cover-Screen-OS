@@ -154,11 +154,16 @@ class CoverEditorBridge(
         notifyExternalMutation()
     }
 
-    /** Deletes [charsBefore] characters before and [charsAfter] characters after the cursor. */
+    /** Deletes [charsBefore] characters before and [charsAfter] characters after the cursor, or deletes active selection. */
     fun deleteSurroundingText(charsBefore: Int, charsAfter: Int = 0) {
         val ic = currentInputConnection()
         if (ic != null) {
-            ic.deleteSurroundingText(charsBefore, charsAfter)
+            val selected = ic.getSelectedText(0)
+            if (!selected.isNullOrEmpty() && charsBefore == 1 && charsAfter == 0) {
+                ic.commitText("", 1)
+            } else {
+                ic.deleteSurroundingText(charsBefore, charsAfter)
+            }
         } else {
             repeat(charsBefore) {
                 overlayCallbacks?.onDeleteBackward()
@@ -185,11 +190,17 @@ class CoverEditorBridge(
     fun moveCursor(delta: Int) {
         val ic = currentInputConnection()
         if (ic != null) {
-            val surrounding = getSurroundingText(charsBefore = 100, charsAfter = 100)
-            // Compute caret offset within the fetched window and clamp to valid window bounds.
-            val currentPos = surrounding.textBefore.length
-            val newPos = (currentPos + delta).coerceIn(0, currentPos + surrounding.textAfter.length)
-            ic.setSelection(newPos, newPos)
+            val extracted = ic.getExtractedText(android.view.inputmethod.ExtractedTextRequest(), 0)
+            if (extracted != null && extracted.selectionStart >= 0) {
+                val maxLen = extracted.text?.length ?: Int.MAX_VALUE
+                val newPos = (extracted.selectionStart + delta).coerceIn(0, maxLen)
+                ic.setSelection(newPos, newPos)
+            } else {
+                val surrounding = getSurroundingText(charsBefore = 1000, charsAfter = 1000)
+                val currentPos = surrounding.textBefore.length
+                val newPos = (currentPos + delta).coerceIn(0, currentPos + surrounding.textAfter.length)
+                ic.setSelection(newPos, newPos)
+            }
         } else {
             overlayCallbacks?.onMoveCursor(delta)
         }
