@@ -7,6 +7,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -145,9 +147,11 @@ fun OneUIFloatingNavBar(
                             .clip(CircleShape)
                             // Suppress Material ripple (indication = null) in favor of One UI tactile press scaling.
                             .oneUIPressable(interactionSource = interactionSource)
-                            .clickable(
+                            .selectable(
+                                selected = isSelected,
                                 interactionSource = interactionSource,
-                                indication = null
+                                indication = null,
+                                role = Role.Tab,
                             ) {
                                 onItemSelected(item.route)
                             }

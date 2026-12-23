@@ -889,10 +889,19 @@ private fun InteractiveSection(
                     pageSpacing = 10.dp,
                     beyondViewportPageCount = 0
                 ) { pageIndex ->
+                    val pageAccent = when (pageIndex) {
+                        NOTIFICATION_PANEL_PAGE_INDEX -> com.tyejaedon.coverscreenos.ui.theme.oneui.OverlayPageAccent.NOTIFICATIONS
+                        LOCK_PAGER_PAGE_INDEX -> com.tyejaedon.coverscreenos.ui.theme.oneui.OverlayPageAccent.LOCK_DOCK
+                        WIDGET_HOST_PAGE_INDEX -> com.tyejaedon.coverscreenos.ui.theme.oneui.OverlayPageAccent.MEDIA
+                        else -> com.tyejaedon.coverscreenos.ui.theme.oneui.OverlayPageAccent.APP_GRID
+                    }
                     val hasTopNowPill = !isDeviceLocked &&
                         pageIndex >= WIDGET_HOST_PAGE_INDEX &&
                         nowBarActivities.isNotEmpty()
-                    Box(modifier = Modifier.fillMaxSize()) {
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        com.tyejaedon.coverscreenos.ui.theme.oneui.LocalOverlayAccent provides pageAccent
+                    ) {
+                        Box(modifier = Modifier.fillMaxSize()) {
                         when (pageIndex) {
                             NOTIFICATION_PANEL_PAGE_INDEX -> {
                                 NotificationsPanelTile(
@@ -1050,6 +1059,7 @@ private fun InteractiveSection(
                             }
                         }
                     }
+                }
                 }
 
                 androidx.compose.animation.AnimatedVisibility(
