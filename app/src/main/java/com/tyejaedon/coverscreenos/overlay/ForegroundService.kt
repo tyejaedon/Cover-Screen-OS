@@ -1704,9 +1704,12 @@ class ForegroundService : Service() {
             )
             return null
         }
+        val canInspectWindowsForResume = suppressionReason == OverlaySuppressionReason.APP_LAUNCH ||
+            suppressionReason == OverlaySuppressionReason.INCOMING_CALL ||
+            suppressionReason == OverlaySuppressionReason.ALARM_CLOCK
         if (coverDisplayId != null &&
             launchedPackage != null &&
-            suppressionReason == OverlaySuppressionReason.APP_LAUNCH &&
+            canInspectWindowsForResume &&
             (isNativeRecentsSession || suppressedForMs >= TRANSIENT_EXIT_FAILSAFE_MIN_SUPPRESSION_MS)
         ) {
             val snapshot = CoverAccessibilityService.inspectDisplayWindowState(

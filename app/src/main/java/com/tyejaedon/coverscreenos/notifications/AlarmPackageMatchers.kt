@@ -76,11 +76,10 @@ internal object AlarmPackageMatchers {
         val ongoingLike = isOngoing || (flags and Notification.FLAG_ONGOING_EVENT) != 0
         if (!ongoingLike) return false
 
-        val hasFiringAction = actionTitles.any { title ->
-            val lower = title.trim().lowercase()
-            FIRING_ACTION_TOKENS.any { token -> lower.contains(token) }
+        val isTimerOrStopwatch = normalizedText.contains("timer") || normalizedText.contains("stopwatch")
+        if (isTimerOrStopwatch && !normalizedText.contains("time's up") && !normalizedText.contains("times up")) {
+            return false
         }
-        if (hasFiringAction) return true
 
         return normalizedText.contains("ringing") ||
             normalizedText.contains("time's up") ||

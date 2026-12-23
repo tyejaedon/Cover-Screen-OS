@@ -794,42 +794,62 @@ class CoverAccessibilityService : AccessibilityService() {
                                         ?.copy(Bitmap.Config.ARGB_8888, false)
                                 }
                                 if (bitmap != null) {
-                                    val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-                                    val values = ContentValues().apply {
-                                        put(MediaStore.Images.Media.DISPLAY_NAME, "CoverOS_$stamp.png")
-                                        put(MediaStore.Images.Media.MIME_TYPE, "image/png")
-                                        put(
-                                            MediaStore.Images.Media.RELATIVE_PATH,
-                                            "${Environment.DIRECTORY_PICTURES}/Screenshots"
-                                        )
-                                        put(MediaStore.Images.Media.IS_PENDING, 1)
-                                    }
-                                    val resolver = applicationContext.contentResolver
-                                    val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-                                    if (uri != null) {
-                                        resolver.openOutputStream(uri)?.use { out ->
-                                            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                                    var saved = false
+                                    var pendingUri: android.net.Uri? = null
+                                    try {
+                                        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+                                        val values = ContentValues().apply {
+                                            put(MediaStore.Images.Media.DISPLAY_NAME, "CoverOS_$stamp.png")
+                                            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                                            put(
+                                                MediaStore.Images.Media.RELATIVE_PATH,
+                                                "${Environment.DIRECTORY_PICTURES}/Screenshots"
+                                            )
+                                            put(MediaStore.Images.Media.IS_PENDING, 1)
                                         }
-                                        values.clear()
-                                        values.put(MediaStore.Images.Media.IS_PENDING, 0)
-                                        resolver.update(uri, values, null, null)
-                                    }
-                                    bitmap.recycle()
-                                    Handler(Looper.getMainLooper()).post {
-                                        OneUiHaptics.perform(
-                                            this@CoverAccessibilityService,
-                                            OneUiHaptics.Event.GESTURE_PROMOTE,
-                                            enabled = true
-                                        )
-                                        runCatching {
-                                            val coverDisplay = (getSystemService(DISPLAY_SERVICE) as? DisplayManager)
-                                                ?.getDisplay(displayId)
-                                            val toastCtx = if (coverDisplay != null) {
-                                                createDisplayContext(coverDisplay)
-                                            } else {
-                                                this@CoverAccessibilityService
+                                        val resolver = applicationContext.contentResolver
+                                        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                                        pendingUri = uri
+                                        if (uri != null) {
+                                            val compressed = resolver.openOutputStream(uri)?.use { out ->
+                                                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                                            } ?: false
+                                            if (compressed) {
+                                                values.clear()
+                                                values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                                                resolver.update(uri, values, null, null)
+                                                saved = true
+                                                pendingUri = null
                                             }
-                                            Toast.makeText(toastCtx, "Cover screenshot saved", Toast.LENGTH_SHORT).show()
+                                        }
+                                    } finally {
+                                        if (pendingUri != null) {
+                                            runCatching { applicationContext.contentResolver.delete(pendingUri, null, null) }
+                                        }
+                                        bitmap.recycle()
+                                    }
+                                    if (saved) {
+                                        Handler(Looper.getMainLooper()).post {
+                                            val hapticsEnabled = runCatching {
+                                                android.provider.Settings.System.getInt(
+                                                    contentResolver,
+                                                    android.provider.Settings.System.HAPTIC_FEEDBACK_ENABLED,
+                                                    1
+                                                ) != 0
+                                            }.getOrDefault(true)
+                                            OneUiHaptics.perform(
+                                                this@CoverAccessibilityService,
+                                                OneUiHaptics.Event.GESTURE_PROMOTE,
+                                                enabled = hapticsEnabled
+                                            )
+                                            runCatching {
+                                                val coverDisplay = (getSystemService(DISPLAY_SERVICE) as? DisplayManager)
+                                                    ?.getDisplay(displayId)
+                                                if (coverDisplay != null) {
+                                                    val toastCtx = createDisplayContext(coverDisplay)
+                                                    Toast.makeText(toastCtx, "Cover screenshot saved", Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
                                         }
                                     }
                                 }

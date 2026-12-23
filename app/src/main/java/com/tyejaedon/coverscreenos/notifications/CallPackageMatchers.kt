@@ -59,7 +59,7 @@ internal object CallPackageMatchers {
             return true
         }
         if (isCallNotificationActive) return true
-        val normalizedClass = className?.trim()?.lowercase()?.takeUnless { it.isEmpty() } ?: return true
+        val normalizedClass = className?.trim()?.lowercase()?.takeUnless { it.isEmpty() } ?: return false
         return CALL_ACTIVITY_CLASS_TOKENS.any { token -> normalizedClass.contains(token) }
     }
 }

@@ -101,11 +101,20 @@ class FoldPostureTracker(
                                 updatePosture(computePosture(layoutInfo), source = "window_info")
                             }
                         }
-                } else if (!sensorListenerRegistered) {
+                } else if (sensorListenerRegistered) {
+                    // Non-UI context (ForegroundService): keep coroutine suspended so finally does not
+                    // immediately unregister Sensor.TYPE_HINGE_ANGLE.
+                    kotlinx.coroutines.awaitCancellation()
+                } else {
                     Log.d(TAG, "Non-UI context without TYPE_HINGE_ANGLE sensor; using display/Sem fold signals")
                 }
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
             } catch (t: Throwable) {
                 Log.w(TAG, "Could not attach WindowInfoTracker; relying on hardware hinge sensor", t)
+                if (sensorListenerRegistered) {
+                    kotlinx.coroutines.awaitCancellation()
+                }
             } finally {
                 unregisterHingeAngleSensor()
             }

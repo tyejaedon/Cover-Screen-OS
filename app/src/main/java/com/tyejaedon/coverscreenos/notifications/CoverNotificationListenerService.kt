@@ -781,15 +781,24 @@ class CoverNotificationListenerService : NotificationListenerService() {
     private fun StatusBarNotification.isLikelyActiveCallNotification(): Boolean {
         val callPackage = packageName.trim().takeUnless { it.isEmpty() }
         val notificationCategory = notification.category.orEmpty()
-        if (callPackage != null && CallPackageMatchers.isIncomingCallPackage(callPackage)) {
-            return isOngoing || notificationCategory == Notification.CATEGORY_CALL
-        }
+        val ongoingLike = isOngoing || (notification.flags and Notification.FLAG_ONGOING_EVENT) != 0
+        val hasFullScreenIntent = notification.fullScreenIntent != null
+        val isCallStyle = notification.extras?.getString(Notification.EXTRA_TEMPLATE) ==
+            Notification.CallStyle::class.java.name
 
-        if (notificationCategory == Notification.CATEGORY_CALL) {
+        if (isCallStyle && (ongoingLike || hasFullScreenIntent)) {
             return true
         }
 
-        if (!isOngoing && (notification.flags and Notification.FLAG_ONGOING_EVENT) == 0) {
+        if (callPackage != null && CallPackageMatchers.isIncomingCallPackage(callPackage)) {
+            return (ongoingLike || hasFullScreenIntent) && notificationCategory == Notification.CATEGORY_CALL
+        }
+
+        if (notificationCategory == Notification.CATEGORY_CALL && (ongoingLike || hasFullScreenIntent)) {
+            return true
+        }
+
+        if (!ongoingLike) {
             return false
         }
 

@@ -116,6 +116,10 @@ internal class CoverComposeSurface(
         onOutsideTouch: (() -> Unit)? = null,
         content: @Composable () -> Unit
     ): Boolean {
+        if (display.displayId == Display.DEFAULT_DISPLAY) {
+            Log.e(logTag, "Refusing to attach cover overlay onto Display.DEFAULT_DISPLAY")
+            return false
+        }
         if (composeView != null) {
             Log.w(logTag, "attach called while already attached; detaching first")
             val preserveSecure = secureRequested
