@@ -29,16 +29,19 @@ Because foldable OEMs do not allow third-party apps to replace the built-in oute
 
 ### `src/main/java/com/tyejaedon/coverscreenos/` ([Package README](src/main/java/com/tyejaedon/coverscreenos/README.md))
 - **In plain terms**: All Kotlin source code for the app, organized into clean layers:
-  - `MainActivity.kt` — Companion phone-screen entry point.
-  - `datastore/` — DataStore `<Preferences>`, JSON backup export/import, wallpaper validation limits, and input telemetry.
-  - `helpers/` — Display discovery, hinge fold posture tracking, permissions, service launcher, IME detector, and Quick Settings toggles.
-  - `ime/` & `keyboard/nlp/` — Built-in `CoverT9InputMethodService`, editor profiling, and NLP dictionary loader.
+  - `MainActivity.kt` — Companion phone-screen entry point with `onNewIntent()` deep-link routing.
+  - `adb/` — Built-in Wireless ADB (RSA-2048 Keystore vault, TLS 1.3 mTLS, SPAKE2+ pairing, `NsdManager`, `shell,v2,raw:`).
+  - `datastore/` — DataStore `<Preferences>`, JSON backup export/import (including `CoverAppFolder`, `hiddenPackages`, `perAppCoverProfiles`), wallpaper validation limits, and input telemetry.
+  - `helpers/` — Display discovery, hinge fold posture tracking, thermal heat guard (`CoverThermalGuard`), OEM presets (`ClamshellOemProfile`), permissions, service launcher, IME detector, and privileged Quick Settings toggles.
+  - `ime/` & `keyboard/nlp/` — Built-in `CoverT9InputMethodService` (with incognito mode), editor profiling, and NLP dictionary loader.
+  - `launch/` — 3-tier launch router (Shizuku, Wireless ADB, Native), fail-safe cover DPI, cover rotation lock, and USB Default Config checks.
   - `models/` — Immutable `AppModel`, `CoverNotificationModel`, and `CoverMediaModel` snapshots.
-  - `notifications/` — `CoverNotificationListenerService` for live notifications, media playback, and call detection.
-  - `overlay/` — `ForegroundService`, `CoverAccessibilityService`, attachment/suppression policies, input injection (`overlay/input/`), and Compose surface (`overlay/surface/`).
+  - `notifications/` — `CoverNotificationListenerService` for live notifications, media playback, and call/alarm detection.
+  - `overlay/` — `ForegroundService`, `CoverAccessibilityService`, `AccessibilityStepAsideManager`, attachment/suppression policies, input injection (`overlay/input/`), and Compose surface (`overlay/surface/`).
   - `receivers/` — Boot/update restart receiver and dynamic lock-status receiver.
-  - `repository/` — Cached `PackageManager` scanner for installed launchable apps.
-  - `ui/` — Companion setup/customization screens and cover-display homescreen, drawer, keyboard, widgets, and theme components.
+  - `repository/` — Cached `PackageManager` scanner with live `LauncherApps.Callback` invalidation.
+  - `samsung/` — `SamsungCoverHalBridge`, `SamsungMultiStarSyncManager` (`WRITE_SECURE_SETTINGS`), and `OneUiHaptics`.
+  - `ui/` — Companion setup/customization screens (including Per-App Cover Profiles and live Cover Preview) and cover-display homescreen, AOD, icon-pack loader, drawer, keyboard, widgets, and One UI 8 theme components.
 
 ### `src/main/AndroidManifest.xml`
 - **In plain terms**: The app's official registration card read by Android at install time—wiring up activities, background services, accessibility/IME/notification service bindings, boot receiver intent filters, and required permissions.

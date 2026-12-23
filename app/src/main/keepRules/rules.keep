@@ -16,10 +16,7 @@
 -keep class moe.shizuku.** { *; }
 -keep interface moe.shizuku.** { *; }
 
-# Reflection targets used by QuickSettingsController and SystemService/ATMS bridges
--keepclassmembers class android.net.wifi.WifiManager {
-    public boolean isWifiApEnabled();
-}
+# Reflection targets used by SystemService/ATMS bridges
 -keepclassmembers class android.app.IActivityTaskManager$Stub {
     public static android.app.IActivityTaskManager asInterface(android.os.IBinder);
 }
@@ -30,4 +27,5 @@
 # Samsung One UI HAL reflection targets used by SamsungCoverHalBridge
 -keep class com.samsung.android.feature.SemFloatingFeature { *; }
 -keep class com.samsung.android.view.SemWindowManager { *; }
+-dontwarn com.samsung.android.**
 -keep class org.lsposed.hiddenapibypass.** { *; }
