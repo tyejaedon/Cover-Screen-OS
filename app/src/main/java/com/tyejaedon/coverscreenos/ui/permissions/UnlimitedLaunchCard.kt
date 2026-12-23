@@ -70,6 +70,7 @@ fun UnlimitedLaunchCard(modifier: Modifier = Modifier) {
     var showInlinePinBox by remember { mutableStateOf(false) }
     var feedbackMessage by remember { mutableStateOf<String?>(null) }
     var freeformConflict by remember { mutableStateOf<Boolean?>(null) }
+    var usbConfigSafe by remember { mutableStateOf<Boolean?>(null) }
 
     DisposableEffect(lifecycleOwner, router) {
         val observer = LifecycleEventObserver { _, event ->
@@ -88,6 +89,9 @@ fun UnlimitedLaunchCard(modifier: Modifier = Modifier) {
         router.refreshStatus()
         if (status.isPrivilegedReady) {
             freeformConflict = router.isOneUiFreeformConflictDetected()
+            usbConfigSafe = router.isUsbDefaultConfigSafe()
+        } else {
+            usbConfigSafe = null
         }
     }
 
@@ -140,6 +144,27 @@ fun UnlimitedLaunchCard(modifier: Modifier = Modifier) {
                 style = OneUITheme.typography.bodyMedium,
                 color = OneUITheme.colors.textSecondary
             )
+        }
+
+        if (usbConfigSafe == false) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "USB Default Config is not set to 'No data transfer' — Android will restart adbd when locking unplugged, dropping Wireless ADB / Shizuku.",
+                    style = OneUITheme.typography.bodyMedium,
+                    color = androidx.compose.material3.MaterialTheme.colorScheme.error
+                )
+                TextButton(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
+                            )
+                        }
+                    }
+                ) {
+                    Text("Open Developer Options -> Default USB configuration", color = OneUITheme.colors.accent)
+                }
+            }
         }
 
         FlowRow(
