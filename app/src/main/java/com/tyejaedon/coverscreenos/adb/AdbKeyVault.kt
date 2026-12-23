@@ -213,7 +213,7 @@ class AdbKeyVault(
     /** Returns or generates the encrypted RSA-2048 identity & X.509 client certificate. */
     suspend fun getOrCreateCredentials(): ClientCredentials = mutex.withLock {
         val existing = withContext(ioDispatcher) {
-            runCatching { readRecordInternal() }.getOrNull()
+            readRecordInternal()
         }
         if (existing != null) {
             return@withLock decodeCredentials(existing)
@@ -261,10 +261,17 @@ class AdbKeyVault(
                     lastConnectedAtEpochMs = nowEpochMs
                 )).takeLast(MAX_TRUSTED_PEERS)
 
+            val hostChanged = host != null && current.lastHost != null && host != current.lastHost
+            val nextPort = when {
+                connectPort != null -> connectPort
+                hostChanged -> null
+                else -> current.lastConnectPort
+            }
+
             writeRecordInternal(
                 current.copy(
                     lastHost = host ?: current.lastHost,
-                    lastConnectPort = connectPort ?: current.lastConnectPort,
+                    lastConnectPort = nextPort,
                     trustedPeers = updatedPeers
                 )
             )
@@ -358,10 +365,14 @@ class AdbKeyVault(
             plainBytes.fill(0)
         }
         val tmpFile = File(vaultDir, "$VAULT_FILE_NAME.tmp")
-        tmpFile.writeBytes(sealed)
+        java.io.FileOutputStream(tmpFile).use { fos ->
+            fos.write(sealed)
+            fos.flush()
+            runCatching { fos.fd.sync() }
+        }
         if (!tmpFile.renameTo(vaultFile)) {
-            vaultFile.writeBytes(sealed)
             tmpFile.delete()
+            throw java.io.IOException("Failed to atomically replace ADB vault file")
         }
         cachedRecord = record
     }

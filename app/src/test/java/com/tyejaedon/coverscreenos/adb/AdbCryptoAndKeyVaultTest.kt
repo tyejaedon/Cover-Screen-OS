@@ -105,8 +105,32 @@ class AdbCryptoAndKeyVaultTest {
         assertTrue(invalidatedSnapshot.keystoreInvalidated)
         assertFalse(invalidatedSnapshot.isPaired)
 
+        // getOrCreateCredentials must NOT silently overwrite vault.enc when Keystore is invalidated.
+        var threwInvalidated = false
+        try {
+            coldVault.getOrCreateCredentials()
+        } catch (_: AdbKeystoreInvalidatedException) {
+            threwInvalidated = true
+        }
+        assertTrue(threwInvalidated)
+
         coldVault.rotateAndResetVault()
         assertFalse(coldVault.readSnapshot().keystoreInvalidated)
         assertFalse(coldVault.isPeerTrusted(fakePeerSha))
+    }
+
+    @Test
+    fun `singleIdentityKeyManager returns alias for Conscrypt SSLEngine mTLS`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val cipher = InMemoryAesGcmVaultCipher()
+        val vault = AdbKeyVault(context = context, cipher = cipher)
+        val creds = runBlocking {
+            vault.rotateAndResetVault()
+            vault.getOrCreateCredentials()
+        }
+        val km = com.tyejaedon.coverscreenos.adb.pairing.AdbPairingClient.singleIdentityKeyManager(creds)
+        val alias = km.chooseEngineClientAlias(arrayOf("RSA"), null, null)
+        assertEquals("csos-adb-client", alias)
+        assertEquals(creds.privateKey, km.getPrivateKey(alias))
     }
 }

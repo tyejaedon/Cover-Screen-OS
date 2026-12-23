@@ -25,25 +25,29 @@ interface PrivilegedCoverCapabilities {
 
     /** Grants `BIND_APPWIDGET` permission to Cover-Screen-OS for silent widget binding. */
     suspend fun grantAppWidgetBind(packageName: String): Boolean {
-        val result = executeCommand("appwidget grantbind --package $packageName --user 0") ?: return false
+        if (!isValidPackageName(packageName)) return false
+        val result = executeCommand("appwidget grantbind --package ${shellQuote(packageName)} --user 0") ?: return false
         return result.first == 0
     }
 
     /** Applies a temporary display density override on [displayId] (must be paired with [resetDisplayDensity]). */
     suspend fun applyDisplayDensity(displayId: Int, densityDpi: Int): Boolean {
+        if (displayId <= 0 || densityDpi !in 120..960) return false
         val result = executeCommand("wm density $densityDpi -d $displayId") ?: return false
         return result.first == 0
     }
 
     /** Restores default display density on [displayId]. */
     suspend fun resetDisplayDensity(displayId: Int): Boolean {
+        if (displayId <= 0) return false
         val result = executeCommand("wm density reset -d $displayId") ?: return false
         return result.first == 0
     }
 
     /** Enables Cover-Screen-OS's T9 IME via shell so users skip nested keyboard settings. */
     suspend fun enableCoverIme(imeComponent: String): Boolean {
-        val result = executeCommand("ime enable $imeComponent") ?: return false
+        if (!isValidComponentName(imeComponent)) return false
+        val result = executeCommand("ime enable ${shellQuote(imeComponent)}") ?: return false
         return result.first == 0
     }
 
@@ -64,7 +68,18 @@ interface PrivilegedCoverCapabilities {
 
     companion object {
         private val DISPLAY_BLOCK_REGEX = Regex("""mDisplayId=(\d+)""")
-        private val TYPE_INTERNAL_REGEX = Regex("""type=INTERNAL""")
+        private val TYPE_INTERNAL_REGEX = Regex("""type[=\s]+INTERNAL\b""")
+        private val PACKAGE_NAME_REGEX = Regex("""^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$""")
+        private val COMPONENT_NAME_REGEX = Regex("""^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+/[A-Za-z0-9_.$]+$""")
+
+        internal fun isValidPackageName(packageName: String): Boolean =
+            PACKAGE_NAME_REGEX.matches(packageName)
+
+        internal fun isValidComponentName(component: String): Boolean =
+            COMPONENT_NAME_REGEX.matches(component)
+
+        internal fun shellQuote(value: String): String =
+            "'" + value.replace("'", "'\"'\"'") + "'"
 
         internal fun parseInternalSecondaryDisplayId(dumpsysOutput: String): Int? {
             if (dumpsysOutput.isBlank()) return null

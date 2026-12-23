@@ -119,4 +119,50 @@ class AdbWireProtocolAndNsdTest {
             cmd
         )
     }
+
+    @Test
+    fun `drainShellV2SubPacketsWithExit returns unsigned exit code from SHELL_V2_ID_EXIT`() {
+        val outPkt = AdbPersistentShellSession.encodeShellV2Packet(
+            AdbPersistentShellSession.SHELL_V2_ID_STDOUT,
+            "ok\n".toByteArray(Charsets.UTF_8)
+        )
+        val exitPkt = AdbPersistentShellSession.encodeShellV2Packet(
+            AdbPersistentShellSession.SHELL_V2_ID_EXIT,
+            byteArrayOf(0x7F.toByte())
+        )
+        val buffer = ByteArrayOutputStream().apply {
+            write(outPkt)
+            write(exitPkt)
+        }
+        val stdout = ByteArrayOutputStream()
+        val stderr = ByteArrayOutputStream()
+
+        val exitCode = AdbPersistentShellSession.drainShellV2SubPacketsWithExit(buffer, stdout, stderr)
+        assertEquals(127, exitCode)
+        assertEquals("ok\n", stdout.toString("UTF-8"))
+        assertEquals(0, buffer.size())
+    }
+
+    @Test
+    fun `parseInternalSecondaryDisplayId matches real AOSP type INTERNAL format`() {
+        val realAospDumpsys = """
+            Display 0:
+              mDisplayId=0
+              DisplayDeviceInfo{"Built-in Screen": uniqueId="local:0", type INTERNAL}
+            Display 1:
+              mDisplayId=1
+              DisplayDeviceInfo{"Cover Display": uniqueId="local:1", type INTERNAL}
+        """.trimIndent()
+
+        assertEquals(1, PrivilegedCoverCapabilities.parseInternalSecondaryDisplayId(realAospDumpsys))
+    }
+
+    @Test
+    fun `shell validation rejects injection characters and quotes safely`() {
+        assertTrue(PrivilegedCoverCapabilities.isValidPackageName("com.tyejaedon.coverscreenos"))
+        assertTrue(!PrivilegedCoverCapabilities.isValidPackageName("com.evil; id"))
+        assertTrue(PrivilegedCoverCapabilities.isValidComponentName("com.tyejaedon.coverscreenos/.ime.CoverT9InputMethodService"))
+        assertTrue(!PrivilegedCoverCapabilities.isValidComponentName("com.evil/.Ime && id"))
+        assertEquals("'a'\"'\"'b'", PrivilegedCoverCapabilities.shellQuote("a'b"))
+    }
 }

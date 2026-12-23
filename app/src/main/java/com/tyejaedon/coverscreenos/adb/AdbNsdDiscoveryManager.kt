@@ -16,6 +16,7 @@ import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.NetworkInterface
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 /** Resolved local Wireless Debugging host/port pair. */
@@ -41,7 +42,9 @@ class AdbNsdDiscoveryManager(
     private val connectivityManager: ConnectivityManager? by lazy {
         runCatching { appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager }.getOrNull()
     }
-    private val nsdExecutor by lazy { Executors.newSingleThreadExecutor() }
+    private val executorLock = Any()
+    @Volatile
+    private var nsdExecutor: ExecutorService? = null
 
     private val _pairingEndpoint = MutableStateFlow<AdbEndpoint?>(null)
     val pairingEndpoint: StateFlow<AdbEndpoint?> = _pairingEndpoint.asStateFlow()
@@ -49,9 +52,26 @@ class AdbNsdDiscoveryManager(
     private val _connectEndpoint = MutableStateFlow<AdbEndpoint?>(null)
     val connectEndpoint: StateFlow<AdbEndpoint?> = _connectEndpoint.asStateFlow()
 
+    @Volatile
     private var pairingDiscoveryListener: NsdManager.DiscoveryListener? = null
+    @Volatile
     private var connectDiscoveryListener: NsdManager.DiscoveryListener? = null
     private val activeServiceCallbacks = ConcurrentHashMap<String, NsdManager.ServiceInfoCallback>()
+
+    private fun getOrCreateExecutor(): ExecutorService = synchronized(executorLock) {
+        val current = nsdExecutor
+        if (current != null && !current.isShutdown) return current
+        Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "adb-nsd-callback").apply { isDaemon = true }
+        }.also { nsdExecutor = it }
+    }
+
+    private fun shutdownExecutorIfIdle() = synchronized(executorLock) {
+        if (pairingDiscoveryListener == null && connectDiscoveryListener == null && activeServiceCallbacks.isEmpty()) {
+            nsdExecutor?.shutdownNow()
+            nsdExecutor = null
+        }
+    }
 
     /** Starts discovering `_adb-tls-pairing._tcp` endpoints on this device. */
     fun startPairingDiscovery() {
@@ -59,6 +79,11 @@ class AdbNsdDiscoveryManager(
         if (pairingDiscoveryListener != null) return
         val listener = createDiscoveryListener(
             serviceType = SERVICE_TYPE_PAIRING,
+            callbackMap = activeServiceCallbacks,
+            onStartFailed = {
+                pairingDiscoveryListener = null
+                shutdownExecutorIfIdle()
+            },
             onEndpointResolved = { endpoint -> _pairingEndpoint.value = endpoint },
             onEndpointLost = { name ->
                 if (_pairingEndpoint.value?.serviceName == name) {
@@ -67,20 +92,27 @@ class AdbNsdDiscoveryManager(
             }
         )
         runCatching {
-            manager.discoverServices(SERVICE_TYPE_PAIRING, NsdManager.PROTOCOL_DNS_SD, listener)
             pairingDiscoveryListener = listener
+            manager.discoverServices(SERVICE_TYPE_PAIRING, NsdManager.PROTOCOL_DNS_SD, listener)
         }.onFailure { error ->
+            pairingDiscoveryListener = null
             Log.w(LOG_TAG, "Failed to start pairing NSD discovery: ${error.message}")
+            shutdownExecutorIfIdle()
         }
     }
 
     fun stopPairingDiscovery() {
-        val manager = nsdManager ?: return
-        val listener = pairingDiscoveryListener ?: return
+        val manager = nsdManager
+        val listener = pairingDiscoveryListener
         pairingDiscoveryListener = null
-        runCatching { manager.stopServiceDiscovery(listener) }
-        unregisterCallbacksForType(manager, SERVICE_TYPE_PAIRING)
+        if (manager != null) {
+            if (listener != null) {
+                runCatching { manager.stopServiceDiscovery(listener) }
+            }
+            unregisterCallbacksForType(manager, SERVICE_TYPE_PAIRING)
+        }
         _pairingEndpoint.value = null
+        shutdownExecutorIfIdle()
     }
 
     /** Starts discovering `_adb-tls-connect._tcp` endpoints on this device. */
@@ -89,6 +121,11 @@ class AdbNsdDiscoveryManager(
         if (connectDiscoveryListener != null) return
         val listener = createDiscoveryListener(
             serviceType = SERVICE_TYPE_CONNECT,
+            callbackMap = activeServiceCallbacks,
+            onStartFailed = {
+                connectDiscoveryListener = null
+                shutdownExecutorIfIdle()
+            },
             onEndpointResolved = { endpoint -> _connectEndpoint.value = endpoint },
             onEndpointLost = { name ->
                 if (_connectEndpoint.value?.serviceName == name) {
@@ -97,22 +134,30 @@ class AdbNsdDiscoveryManager(
             }
         )
         runCatching {
-            manager.discoverServices(SERVICE_TYPE_CONNECT, NsdManager.PROTOCOL_DNS_SD, listener)
             connectDiscoveryListener = listener
+            manager.discoverServices(SERVICE_TYPE_CONNECT, NsdManager.PROTOCOL_DNS_SD, listener)
         }.onFailure { error ->
+            connectDiscoveryListener = null
             Log.w(LOG_TAG, "Failed to start connect NSD discovery: ${error.message}")
+            shutdownExecutorIfIdle()
         }
     }
 
     fun stopConnectDiscovery() {
-        val manager = nsdManager ?: return
-        val listener = connectDiscoveryListener ?: return
+        val manager = nsdManager
+        val listener = connectDiscoveryListener
         connectDiscoveryListener = null
-        runCatching { manager.stopServiceDiscovery(listener) }
-        unregisterCallbacksForType(manager, SERVICE_TYPE_CONNECT)
+        if (manager != null) {
+            if (listener != null) {
+                runCatching { manager.stopServiceDiscovery(listener) }
+            }
+            unregisterCallbacksForType(manager, SERVICE_TYPE_CONNECT)
+        }
+        _connectEndpoint.value = null
+        shutdownExecutorIfIdle()
     }
 
-    /** Stops all active discovery listeners and service-info callbacks cleanly. */
+    /** Stops all active discovery listeners, service-info callbacks, and shuts down the executor. */
     fun stopAll() {
         stopPairingDiscovery()
         stopConnectDiscovery()
@@ -123,18 +168,32 @@ class AdbNsdDiscoveryManager(
             }
         }
         activeServiceCallbacks.clear()
+        shutdownExecutorIfIdle()
     }
 
     /**
-     * Resolves an active local `_adb-tls-connect._tcp` endpoint within [timeoutMs], restarting
-     * discovery if needed (e.g., after Wireless Debugging port rotation).
+     * Resolves an active local `_adb-tls-connect._tcp` endpoint within [timeoutMs].
+     *
+     * Pass [forceRefresh] = `true` after a failed connection attempt (e.g., Wireless Debugging
+     * port rotation) so the stale cached endpoint is cleared and a fresh NSD query runs using
+     * isolated temporary callbacks that are always unregistered on completion.
      */
-    suspend fun resolveConnectEndpoint(timeoutMs: Long = DEFAULT_RESOLVE_TIMEOUT_MS): AdbEndpoint? {
-        _connectEndpoint.value?.let { return it }
+    suspend fun resolveConnectEndpoint(
+        timeoutMs: Long = DEFAULT_RESOLVE_TIMEOUT_MS,
+        forceRefresh: Boolean = false
+    ): AdbEndpoint? {
+        if (forceRefresh) {
+            _connectEndpoint.value = null
+        } else {
+            _connectEndpoint.value?.let { return it }
+        }
         val deferred = CompletableDeferred<AdbEndpoint?>()
         val manager = nsdManager ?: return null
+        val tempCallbacks = ConcurrentHashMap<String, NsdManager.ServiceInfoCallback>()
         val tempListener = createDiscoveryListener(
             serviceType = SERVICE_TYPE_CONNECT,
+            callbackMap = tempCallbacks,
+            onStartFailed = { deferred.complete(null) },
             onEndpointResolved = { endpoint ->
                 _connectEndpoint.value = endpoint
                 deferred.complete(endpoint)
@@ -142,17 +201,26 @@ class AdbNsdDiscoveryManager(
             onEndpointLost = {}
         )
         return withContext(Dispatchers.IO) {
-            runCatching {
-                manager.discoverServices(SERVICE_TYPE_CONNECT, NsdManager.PROTOCOL_DNS_SD, tempListener)
-                withTimeoutOrNull(timeoutMs) { deferred.await() }
-            }.getOrNull().also {
+            try {
+                runCatching {
+                    manager.discoverServices(SERVICE_TYPE_CONNECT, NsdManager.PROTOCOL_DNS_SD, tempListener)
+                    withTimeoutOrNull(timeoutMs) { deferred.await() }
+                }.getOrNull()
+            } finally {
                 runCatching { manager.stopServiceDiscovery(tempListener) }
+                tempCallbacks.values.forEach { cb ->
+                    runCatching { manager.unregisterServiceInfoCallback(cb) }
+                }
+                tempCallbacks.clear()
+                shutdownExecutorIfIdle()
             }
         }
     }
 
     private fun createDiscoveryListener(
         serviceType: String,
+        callbackMap: ConcurrentHashMap<String, NsdManager.ServiceInfoCallback>,
+        onStartFailed: () -> Unit = {},
         onEndpointResolved: (AdbEndpoint) -> Unit,
         onEndpointLost: (String) -> Unit
     ): NsdManager.DiscoveryListener {
@@ -162,11 +230,11 @@ class AdbNsdDiscoveryManager(
             override fun onServiceFound(serviceInfo: NsdServiceInfo) {
                 val manager = nsdManager ?: return
                 val key = "$serviceType|${serviceInfo.serviceName}"
-                if (activeServiceCallbacks.containsKey(key)) return
+                if (callbackMap.containsKey(key)) return
 
                 val callback = object : NsdManager.ServiceInfoCallback {
                     override fun onServiceInfoCallbackRegistrationFailed(errorCode: Int) {
-                        activeServiceCallbacks.remove(key)
+                        callbackMap.remove(key)
                     }
 
                     override fun onServiceUpdated(updatedInfo: NsdServiceInfo) {
@@ -181,27 +249,31 @@ class AdbNsdDiscoveryManager(
                     }
 
                     override fun onServiceInfoCallbackUnregistered() {
-                        activeServiceCallbacks.remove(key)
+                        callbackMap.remove(key)
                     }
                 }
-                activeServiceCallbacks[key] = callback
+                val previous = callbackMap.putIfAbsent(key, callback)
+                if (previous != null) return
                 runCatching {
-                    manager.registerServiceInfoCallback(serviceInfo, nsdExecutor, callback)
+                    manager.registerServiceInfoCallback(serviceInfo, getOrCreateExecutor(), callback)
                 }.onFailure {
-                    activeServiceCallbacks.remove(key)
+                    callbackMap.remove(key)
                 }
             }
 
             override fun onServiceLost(serviceInfo: NsdServiceInfo) {
                 val key = "$serviceType|${serviceInfo.serviceName}"
-                activeServiceCallbacks.remove(key)?.let { cb ->
+                callbackMap.remove(key)?.let { cb ->
                     runCatching { nsdManager?.unregisterServiceInfoCallback(cb) }
                 }
                 onEndpointLost(serviceInfo.serviceName)
             }
 
             override fun onDiscoveryStopped(serviceType: String) {}
-            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {}
+            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
+                Log.w(LOG_TAG, "NSD start discovery failed type=$serviceType code=$errorCode")
+                onStartFailed()
+            }
             override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
         }
     }
