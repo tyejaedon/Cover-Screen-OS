@@ -81,6 +81,11 @@ class CoverInputAccessibilityService : AccessibilityService() {
         /** True when the accessibility service is connected and can dispatch launches. */
         fun isConnected(): Boolean = connectedService != null
 
+        /** Restores system soft keyboard mode to SHOW_MODE_AUTO when connected. */
+        fun restoreSoftKeyboardMode() {
+            runCatching { connectedService?.restoreSoftKeyboardMode() }
+        }
+
         /**
          * Starts [launchIntent] using the accessibility service context, bypassing BAL
          * restrictions while distinguishing disconnected service state from launch exceptions.

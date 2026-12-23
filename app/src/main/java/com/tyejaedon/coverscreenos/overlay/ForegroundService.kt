@@ -1088,7 +1088,7 @@ class ForegroundService : Service() {
         }
         clearPendingDisplayWork()
         com.tyejaedon.coverscreenos.overlay.input.CoverInputSessionManager.clearClipboardHistory()
-        com.tyejaedon.coverscreenos.overlay.input.CoverInputAccessibilityService.connectedService?.restoreSoftKeyboardMode()
+        com.tyejaedon.coverscreenos.overlay.input.CoverInputAccessibilityService.restoreSoftKeyboardMode()
         // Fully detach the launcher so nothing is drawn over the doze / always-on
         // state and the panel can go dark. It is rebuilt on ACTION_SCREEN_ON.
         overlayWindowController.removeOverlay()
