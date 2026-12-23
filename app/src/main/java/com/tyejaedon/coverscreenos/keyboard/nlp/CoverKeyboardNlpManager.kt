@@ -123,6 +123,13 @@ object CoverKeyboardNlpManager {
     // Cached SharedPreferences handle for reading/writing learned and suppressed words without needing a Context.
     private var sharedPreferences: SharedPreferences? = null
 
+    @Volatile
+    private var isIncognito: Boolean = false
+
+    fun setIncognitoMode(enabled: Boolean) {
+        isIncognito = enabled
+    }
+
     /**
      * Validates `READ_CONTACTS` permission and user consent (`include_contact_names`) before
      * indexing contact names into the NLP dictionary.
@@ -130,10 +137,10 @@ object CoverKeyboardNlpManager {
     fun refreshContactWords(context: Context, includeContactNames: Boolean? = null) {
         val appContext = context.applicationContext
         cachedAppContext = appContext
-        val preferences = context.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
+        val preferences = appContext.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
         sharedPreferences = preferences
         val savedConsent = preferences.getBoolean(KEY_INCLUDE_CONTACTS, false)
-        val hasPermission = context.checkSelfPermission(Manifest.permission.READ_CONTACTS) ==
+        val hasPermission = appContext.checkSelfPermission(Manifest.permission.READ_CONTACTS) ==
             PackageManager.PERMISSION_GRANTED
         if (includeContactNames == true && !hasPermission) {
             throw IllegalStateException("Contact suggestions require READ_CONTACTS permission")
@@ -143,13 +150,13 @@ object CoverKeyboardNlpManager {
         // Re-check both preference and runtime permission dynamically at suggestion query time.
         contactsAllowedProvider = {
             preferences.getBoolean(KEY_INCLUDE_CONTACTS, false) &&
-                context.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+                appContext.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
         }
         synchronized(learnedWords) {
             contactOnlyWords.clear()
             if (shouldIncludeContacts) {
                 runCatching {
-                    context.contentResolver.query(
+                    appContext.contentResolver.query(
                         ContactsContract.Contacts.CONTENT_URI,
                         arrayOf(ContactsContract.Contacts.DISPLAY_NAME_PRIMARY),
                         null, null, null
@@ -540,6 +547,7 @@ object CoverKeyboardNlpManager {
      * Learns a user word and persists it to `keyboard_words` SharedPreferences.
      */
     fun learnWord(word: String, context: Context? = null) {
+        if (isIncognito) return
         context?.applicationContext?.let { cachedAppContext = it }
         val normalized = word.lowercase(Locale.ROOT).trim()
         if (normalized.isEmpty() || normalized.any { it !in 'a'..'z' }) return
