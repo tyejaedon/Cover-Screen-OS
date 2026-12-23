@@ -135,12 +135,12 @@ object CoverKeyboardNlpManager {
      * indexing contact names into the NLP dictionary.
      */
     fun refreshContactWords(context: Context, includeContactNames: Boolean? = null) {
-        val appContext = context.applicationContext
+        val appContext = context.applicationContext ?: context
         cachedAppContext = appContext
-        val preferences = appContext.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
+        val preferences = context.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
         sharedPreferences = preferences
         val savedConsent = preferences.getBoolean(KEY_INCLUDE_CONTACTS, false)
-        val hasPermission = appContext.checkSelfPermission(Manifest.permission.READ_CONTACTS) ==
+        val hasPermission = context.checkSelfPermission(Manifest.permission.READ_CONTACTS) ==
             PackageManager.PERMISSION_GRANTED
         if (includeContactNames == true && !hasPermission) {
             throw IllegalStateException("Contact suggestions require READ_CONTACTS permission")
@@ -156,7 +156,7 @@ object CoverKeyboardNlpManager {
             contactOnlyWords.clear()
             if (shouldIncludeContacts) {
                 runCatching {
-                    appContext.contentResolver.query(
+                    context.contentResolver.query(
                         ContactsContract.Contacts.CONTENT_URI,
                         arrayOf(ContactsContract.Contacts.DISPLAY_NAME_PRIMARY),
                         null, null, null
