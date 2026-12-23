@@ -88,29 +88,52 @@ class CoverLaunchTransportRouter private constructor(context: Context) {
         else -> null
     }
 
+    @Volatile
+    private var activeRotationDisplayId: Int? = null
+
     fun onOverlayAttached() {
         shizukuTransport.registerLifecycleListeners(appContext)
         adbTransport.preWarmIfPairedAsync()
         dpiController.resetIfOverriddenAsync { activePrivilegedCapabilities() }
+        com.tyejaedon.coverscreenos.overlay.AccessibilityStepAsideManager.restoreIfSuspended(appContext)
+        resetRotationAsync()
     }
 
     fun onOverlayReclaimed() {
         dpiController.resetIfOverriddenAsync { activePrivilegedCapabilities() }
+        com.tyejaedon.coverscreenos.overlay.AccessibilityStepAsideManager.restoreIfSuspended(appContext)
+        resetRotationAsync()
     }
 
     fun onScreenTurnedOffOrUnfolded() {
+        com.tyejaedon.coverscreenos.overlay.AccessibilityStepAsideManager.restoreIfSuspended(appContext)
         scope.launch {
             dpiController.resetIfOverridden { activePrivilegedCapabilities() }
+            resetRotationIfOverridden()
             adbTransport.suspendForScreenOffOrUnfold()
         }
     }
 
     fun shutdown() {
+        com.tyejaedon.coverscreenos.overlay.AccessibilityStepAsideManager.restoreIfSuspended(appContext)
         scope.launch {
             dpiController.resetIfOverridden { activePrivilegedCapabilities() }
+            resetRotationIfOverridden()
             shizukuTransport.unregisterLifecycleListeners()
             adbTransport.shutdown()
         }
+    }
+
+    private fun resetRotationAsync() {
+        if (activeRotationDisplayId != null) {
+            scope.launch { resetRotationIfOverridden() }
+        }
+    }
+
+    private suspend fun resetRotationIfOverridden() {
+        val displayId = activeRotationDisplayId ?: return
+        activeRotationDisplayId = null
+        activePrivilegedCapabilities()?.resetCoverRotation(displayId)
     }
 
     /**
@@ -150,6 +173,20 @@ class CoverLaunchTransportRouter private constructor(context: Context) {
             dpiController.applyOverride(targetDisplayId, dpi) { activePrivilegedCapabilities() }
         } ?: false
 
+        val appliedRotation = profile?.rotationLock?.let { rot ->
+            if (targetDisplayId > 0 && activePrivilegedCapabilities()?.applyCoverRotation(targetDisplayId, rot) == true) {
+                activeRotationDisplayId = targetDisplayId
+                true
+            } else {
+                false
+            }
+        } ?: false
+
+        if (profile?.accessibilityStepAside == true) {
+            com.tyejaedon.coverscreenos.overlay.AccessibilityStepAsideManager
+                .suspendForPackage(context, appModel.packageName)
+        }
+
         val orderedTransports = selectTransportOrder(preferred)
         var lastFailure: CoverLaunchOutcome? = null
 
@@ -166,6 +203,9 @@ class CoverLaunchTransportRouter private constructor(context: Context) {
 
         if (appliedDpi) {
             dpiController.resetIfOverridden { activePrivilegedCapabilities() }
+        }
+        if (appliedRotation) {
+            resetRotationIfOverridden()
         }
 
         val finalOutcome = lastFailure ?: CoverLaunchOutcome.TargetUnavailable(

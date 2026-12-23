@@ -241,7 +241,9 @@ enum class PreferredLaunchTransport {
 /** Per-app cover display customization applied on launch via Tier 1/2 privileged transports. */
 data class CoverAppProfile(
 	val customDpi: Int? = null,
-	val useMultipleTask: Boolean = false
+	val useMultipleTask: Boolean = false,
+	val rotationLock: Int? = null,
+	val accessibilityStepAside: Boolean = false
 )
 
 /** Minimum/maximum extra key-height (on top of the auto-computed base height) a user can
@@ -460,7 +462,18 @@ private fun decodePerAppCoverProfiles(raw: String?): Map<String, CoverAppProfile
 				null
 			}
 			val multiTask = obj.optBoolean("useMultipleTask", false)
-			cleanPkg to CoverAppProfile(customDpi = dpi, useMultipleTask = multiTask)
+			val rotationLock = if (obj.has("rotationLock") && !obj.isNull("rotationLock")) {
+				obj.optInt("rotationLock", -1).takeIf { it in 0..3 }
+			} else {
+				null
+			}
+			val stepAside = obj.optBoolean("accessibilityStepAside", false)
+			cleanPkg to CoverAppProfile(
+				customDpi = dpi,
+				useMultipleTask = multiTask,
+				rotationLock = rotationLock,
+				accessibilityStepAside = stepAside
+			)
 		}.toMap()
 	}.getOrDefault(emptyMap())
 }
@@ -473,6 +486,8 @@ private fun encodePerAppCoverProfiles(profiles: Map<String, CoverAppProfile>): S
 				JSONObject().apply {
 					profile.customDpi?.let { put("customDpi", it) }
 					put("useMultipleTask", profile.useMultipleTask)
+					profile.rotationLock?.takeIf { it in 0..3 }?.let { put("rotationLock", it) }
+					if (profile.accessibilityStepAside) put("accessibilityStepAside", true)
 				}
 			)
 		}
@@ -701,11 +716,12 @@ class LauncherSettingsStore(
 				val current = decodePerAppCoverProfiles(
 					preferences[LauncherPreferencesKeys.perAppCoverProfiles]
 				).toMutableMap()
-				if (profile == null || (profile.customDpi == null && !profile.useMultipleTask)) {
+				if (profile == null || (profile.customDpi == null && !profile.useMultipleTask && profile.rotationLock == null && !profile.accessibilityStepAside)) {
 					current.remove(cleanPkg)
 				} else {
 					current[cleanPkg] = profile.copy(
-						customDpi = profile.customDpi?.coerceIn(160, 640)
+						customDpi = profile.customDpi?.coerceIn(160, 640),
+						rotationLock = profile.rotationLock?.takeIf { it in 0..3 }
 					)
 				}
 				preferences[LauncherPreferencesKeys.perAppCoverProfiles] =
