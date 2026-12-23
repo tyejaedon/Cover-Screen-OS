@@ -11,5 +11,6 @@
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="adb_vault" />
+        <exclude domain="file" path="cover_wallpaper" />
     </device-transfer>
 </data-extraction-rules>

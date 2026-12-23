@@ -146,6 +146,7 @@ launcher mode.
 | `READ_SYNC_SETTINGS`, `WRITE_SYNC_SETTINGS` | Auto-sync Quick Settings tile |
 | `USE_BIOMETRIC` | System unlock bridge where available |
 | `VIBRATE` | One UI linear-actuator haptic primitives (`VibratorManager` / `VibrationEffect.Composition`) |
+| `WRITE_SECURE_SETTINGS` | Optional (granted via Shizuku or Wireless ADB): reboot-resilient Samsung MultiStar allowlist auto-sync and banking/DRM accessibility step-aside |
 
 The [manifest](app/src/main/AndroidManifest.xml) is the source of truth for
 declarations. Optional access is not part of the core launcher-start checklist.
@@ -155,21 +156,22 @@ declarations. Optional access is not part of the core launcher-start checklist.
 Fold the phone with the runtime enabled and a usable cover display available.
 The cover launcher hosts a multi-page One UI 8 surface:
 - **Notifications (Page 0)**: Per-app stacked cards, `"Now"` / `"Earlier"` buckets, bidirectional swipe-to-dismiss (isolated from pager swipes), 15-minute OS snoozing, action chips, `RemoteInput` smart-reply chips, and lockscreen privacy redaction.
-- **Lock & Home (Page 1)**: Customizable One UI clock styles (`Compact`, `Centered`, `Stacked One UI`) and 12h/24h format, Now Bar live activity capsule (media, timers, navigation, calls, calendar, charging), swipe-up for the 18-tile Quick Settings panel (including native Cover Screenshot & Keep Awake), swipe-down for the OS notification shade, double-tap to lock, and a 4-slot frosted dock.
-- **Widgets & App Grid (Pages 2+)**: Interactive `AppWidgetHost` page plus `3×3`, `4×3`, or `4×4` superellipse squircle app pages (including Work Profile, Private Space, and Samsung Dual Messenger apps) with alphabetical scrub tooltips.
+- **Lock & Home (Page 1)**: Customizable One UI clock styles (`Compact`, `Centered`, `Stacked One UI`) and 12h/24h format, Now Bar live activity capsule (media, timers, navigation, calls, calendar, charging), swipe-up for the 18-tile Quick Settings panel (privileged direct toggles when Shizuku/ADB is active, Samsung `sub_screen_brightness` control, native Cover Screenshot & Keep Awake), swipe-down for the OS notification shade, double-tap to lock, and a 4-slot frosted dock.
+- **Widgets & App Grid (Pages 2+)**: Interactive `AppWidgetHost` page plus `3×3`, `4×3`, or `4×4` superellipse squircle app pages (including Work Profile, Private Space, Samsung Dual Messenger apps, `CoverAppFolder` groupings, and biometric-locked `hiddenPackages`) with alphabetical scrub tooltips and optional ADW/Lawnicons icon packs (`CoverIconPackLoader`).
 - **Bottom Gesture Bar & Cover Recents**: Primary-pointer-locked navigation strip with system SPY pilfer recovery, velocity flick Home, stationary 260ms hold for Recents (`Auto` native-with-fallback, `Cover Switcher` carousel with Keep-Open app pinning, or `System Only`), and remappable left/right swipes (`Back`, `Recents`, `Last App` quick switch, `Shade`, `Screenshot`, `Home`).
-- **Unlimited App Launching (MultiStar 50-App Bypass)**: Built-in 3-tier launch router (`Shizuku` Binder `IActivityTaskManager` -> built-in `Wireless ADB` TLS 1.3 + SPAKE2+ pairing + `shell,v2:` persistent session -> `Native` `ActivityOptions`) bypasses Samsung Good Lock MultiStar's 50-app cap and unlocks optional fail-safe per-app cover DPI scaling, silent widget bind grants, and IME activation.
+- **Unlimited App Launching (MultiStar 50-App Bypass)**: Built-in 3-tier launch router (`Shizuku` Binder `IActivityTaskManager` -> built-in `Wireless ADB` TLS 1.3 + SPAKE2+ pairing + `shell,v2,raw:` persistent session -> `Native` `ActivityOptions`) bypasses Samsung Good Lock MultiStar's 50-app cap, provides a `flip-ctl` USB Default Config reliability doctor, supports reboot-resilient MultiStar slot-26 allowlist auto-sync (`WRITE_SECURE_SETTINGS`), and unlocks Per-App Cover Profiles (custom DPI, multi-task, per-app cover rotation lock, and banking/DRM accessibility step-aside).
+- **Cover AOD, Edge Lighting & Thermal Guard**: Burn-in-safe OLED Cover AOD (`CoverAmbientDisplayLayer`) with 60s pixel shifting, brief notification rim glow (`CoverEdgeLightingOverlay`), and `CoverThermalGuard` throttling under high heat.
 
-Use **Customize** on the inner display to configure Wallpaper, Cover Dock, Samsung One UI 8 Appearance (Samsung Color Palette dynamic wallpaper accents, squircle swatches, clock styles, grid density, corner radius, glassmorphism, lockscreen privacy), and Input / Cover Gestures & Recents. Changes are persisted in DataStore and observed live by the cover launcher.
+Use **Customize** on the inner display to configure Wallpaper, Cover Dock, Per-App Cover Profiles, Samsung One UI 8 Appearance (Samsung Color Palette dynamic wallpaper accents, `onAccent` WCAG contrast, squircle swatches, clock styles, grid density, corner radius, glassmorphism, lockscreen privacy), and Input / Cover Gestures & Recents. Changes are persisted in DataStore and observed live by the cover launcher and Dashboard live preview.
 
 ### System keyboard and clamshell input engine
 
 Cover Screen OS features an integrated, adapted FlorisBoard keyboard engine (`keyboard3`) in `:keyboard-floris` along with an optimized NLP pipeline.
 
-- **System IME**: Enable **CoverScreenOS Keyboard** under Android keyboard settings, then select it with the system keyboard picker. On Samsung phones, look under **General management > Keyboard list and default**. Keyboard settings allow configuring default layouts by editor field class (Text, Number, Phone, DateTime).
-- **Clamshell Layouts**: Dynamically scales within clamshell screen height constraints (38%–44% of cover display with a 34dp floor), with 1-tap toggling between compact QWERTY, T9 9-key predictive keypad, numeric, and symbol layouts.
-- **Gesture and Ergonomics**: Spacebar horizontal drag cursor scrub, hold-to-repeat backspace, and one-handed edge anchoring (Left, Right, Full).
-- **Advanced NLP Pipeline**: Offline Trie dictionary (`CompactTrieDictionary`), QWERTY physical-geometry-weighted fat-finger autocorrect (`SymSpellAutocorrect`), DTW glide typing decoder (`DTWGlideDecoder`), and predictive T9 candidate generation (`T9PredictiveEngine`).
+- **System IME**: Enable **CoverScreenOS Keyboard** under Android keyboard settings, then select it with the system keyboard picker. On Samsung phones, look under **General management > Keyboard list and default**. Keyboard settings allow configuring default layouts by editor field class (Text, Number, Phone, DateTime) and respect `IME_FLAG_NO_PERSONALIZED_LEARNING` (incognito mode).
+- **Clamshell Layouts**: Dynamically scales within clamshell screen height constraints (38%–44% of cover display with a 34dp floor), with 1-tap toggling between compact QWERTY (with accented vowel popups), T9 9-key predictive keypad (with Enter key), numeric, and symbol layouts.
+- **Gesture and Ergonomics**: Spacebar horizontal drag cursor scrub (`ExtractedText`-aware), hold-to-repeat backspace, one-handed edge anchoring (Left, Right, Full), and Android 14+ `EXTRA_IS_SENSITIVE` clipboard-safe fallback injection.
+- **Advanced NLP Pipeline**: Offline Trie dictionary (`CompactTrieDictionary`), QWERTY physical-geometry-weighted fat-finger autocorrect (`SymSpellAutocorrect`), off-main DTW glide typing decoder (`DTWGlideDecoder`), and predictive T9 candidate generation (`T9PredictiveEngine`).
 - **Unified Bridge**: `CoverEditorBridge` multiplexes text operations between `InputConnection` (system IME) and `AccessibilityNodeInfo` (`CoverScreenInputInjectionEngine`).
 
 The system IME is separate from the launcher search keypad and the input
@@ -182,8 +184,8 @@ accessibility-based text injection.
 # Local JVM / Robolectric unit & Compose UI tests across both modules
 bash gradlew :app:testDebugUnitTest :keyboard-floris:testDebugUnitTest
 
-# Android Lint & debug APK assembly
-bash gradlew :app:lintDebug :app:assembleDebug
+# Android Lint & debug/release APK assembly
+bash gradlew :app:lintDebug :app:assembleDebug :app:assembleRelease
 
 # Instrumented UI tests: requires a connected Android device or emulator
 bash gradlew :app:connectedDebugAndroidTest
@@ -217,10 +219,10 @@ module (`:app`) and the extracted clamshell keyboard library module
 (`:keyboard-floris`).
 
 Key architectural subsystems include:
-- **Unlimited Cover Launch Engine (MultiStar Bypass)**: 3-tier `CoverLaunchTransportRouter` combining Tier 1 `Shizuku` (`IActivityTaskManager` Binder), Tier 2 built-in `Wireless ADB` (Android Keystore `AES-256-GCM` RSA-2048 vault, TLS 1.3 + BoringSSL Ed25519 `SPAKE2+` pairing, `NsdManager` discovery, pipelined `shell,v2:` session), and Tier 3 `Native` `ActivityOptions` fallback.
-- **Samsung HAL & Hardware Hinge Awareness**: `FoldPostureTracker` fuses hardware `Sensor.TYPE_HINGE_ANGLE` (`0°..180°` with hysteresis, active directly inside `ForegroundService`), Jetpack `WindowInfoTracker` (`FoldingFeature`), and `SamsungCoverHalBridge` (`SemFloatingFeature`, `SemWindowManager.isFolded`, One UI version introspection), paired with `OneUiHaptics` (`VibratorManager` hardware primitives).
+- **Unlimited Cover Launch Engine (MultiStar Bypass)**: 3-tier `CoverLaunchTransportRouter` combining Tier 1 `Shizuku` (`IActivityTaskManager` Binder), Tier 2 built-in `Wireless ADB` (Android Keystore `AES-256-GCM` RSA-2048 vault, TLS 1.3 mTLS + `SO_PEERCRED` + BoringSSL Ed25519 `SPAKE2+` pairing, `NsdManager` discovery, pipelined `shell,v2,raw:` session), and Tier 3 `Native` `ActivityOptions` fallback, plus `SamsungMultiStarSyncManager` and `AccessibilityStepAsideManager`.
+- **Samsung HAL, Multi-OEM & Hardware Hinge Awareness**: `FoldPostureTracker` fuses hardware `Sensor.TYPE_HINGE_ANGLE` (`0°..180°` with hysteresis, active directly inside `ForegroundService`), Jetpack `WindowInfoTracker` (`FoldingFeature`), `SamsungCoverHalBridge` (`SemFloatingFeature`, `SemWindowManager.isFolded`, One UI version introspection), and `ClamshellOemProfile` (Galaxy Z Flip, Motorola Razr Ultra, Oppo Find N Flip), paired with `OneUiHaptics` (`VibratorManager` hardware primitives) and `CoverThermalGuard`.
 - **Memory-Mapped Vocabulary (mmap)**: Precompiled `BinaryTrieDictionary` uses bit-vector rank indexing over direct memory-mapped byte buffers, reducing heap RAM by ~25–35MB and eliminating GC pauses during predictive text and T9 candidate lookup.
-- **Dynamic Cutout & One UI 8 Ergonomics**: Continuous superellipse `OneUiSquircleShape`, `WindowInsets.displayCutout` camera avoidance, primary-pointer-locked `BottomBarGestureRecognizer`, bidirectional sandboxed notification dismissal with OS snooze and `RemoteInput` inline replies, and `CoverRecentsPanelTile` with Keep-Open app pinning.
+- **Dynamic Cutout & One UI 8 Ergonomics**: Continuous superellipse `OneUiSquircleShape`, `WindowInsets.displayCutout` camera avoidance, primary-pointer-locked `BottomBarGestureRecognizer`, bidirectional sandboxed notification dismissal with OS snooze and `RemoteInput` inline replies, `CoverRecentsPanelTile` with Keep-Open app pinning, and `CoverAmbientDisplayLayer` OLED AOD.
 - **Interactive Third-Party Widget Hosting**: Scoped `AppWidgetHost` container hosts external interactive widgets on a dedicated pager tile (`LocalWindowInfo` cover-display sizing, `startListening()`/`stopListening()` coupled to visibility).
 - **Unified Namespaces**: Clean modularization across `:app` and `:keyboard-floris` under `com.tyejaedon.coverscreenos.*`.
 

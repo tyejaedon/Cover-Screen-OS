@@ -34,12 +34,19 @@ android {
 
     buildTypes {
         release {
+            isDebuggable = false
+            isShrinkResources = true
             if (System.getenv("RELEASE_KEYSTORE_PATH") != null) {
                 signingConfig = signingConfigs.getByName("release")
             }
             optimization {
                 enable = true
             }
+        }
+    }
+    packaging {
+        resources {
+            excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
     compileOptions {

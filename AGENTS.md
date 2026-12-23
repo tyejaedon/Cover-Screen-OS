@@ -34,19 +34,19 @@ Because OEMs restrict replacing the cover screen's default Home app (and Samsung
 ```
 Cover-Screen-OS/
 ├── app/src/main/java/com/tyejaedon/coverscreenos/
-│   ├── adb/            # Built-in Wireless ADB (RSA-2048 vault, SPAKE2+, TLS 1.3, NsdManager, shell,v2:)
-│   ├── datastore/      # LauncherSettingsStore, JSON backup/restore, wallpaper media validation
-│   ├── helpers/        # CoverDisplayHelper, FoldPostureTracker (TYPE_HINGE_ANGLE + WindowInfoTracker), QuickSettingsController
-│   ├── ime/            # CoverT9InputMethodService (System IME service)
+│   ├── adb/            # Built-in Wireless ADB (RSA-2048 vault, SPAKE2+, TLS 1.3 mTLS, NsdManager, shell,v2,raw:)
+│   ├── datastore/      # LauncherSettingsStore, JSON backup/restore (folders, hidden apps, profiles), wallpaper media validation
+│   ├── helpers/        # CoverDisplayHelper, FoldPostureTracker, CoverThermalGuard, CoverOemDeviceProfile, QuickSettingsController
+│   ├── ime/            # CoverT9InputMethodService (System IME + incognito mode)
 │   ├── keyboard/       # Offline BinaryTrie/CompactTrie NLP, SymSpell, voice dictation
-│   ├── launch/         # 3-tier launch router (Shizuku, Wireless ADB, Native) + fail-safe Cover DPI
+│   ├── launch/         # 3-tier launch router (Shizuku, Wireless ADB, Native) + fail-safe Cover DPI, rotation & USB doctor
 │   ├── models/         # AppModel (multi-profile LauncherApps), CoverNotificationModel
 │   ├── notifications/  # CoverNotificationListenerService (MediaSession, snooze, RemoteInput inline reply)
-│   ├── overlay/        # ForegroundService, CoverAccessibilityService, BottomBarGestureRecognizer, CoverRecents, input/
+│   ├── overlay/        # ForegroundService, CoverAccessibilityService, AccessibilityStepAsideManager, BottomBarGestureRecognizer, CoverRecents, input/
 │   ├── receivers/      # BootCompletedReceiver, LockStatusReceiver
-│   ├── repository/     # PackageManagerAppScannerRepository (Work Profile / Private Space / Dual Messenger)
-│   ├── samsung/        # SamsungCoverHalBridge (SemFloatingFeature, SemWindowManager, One UI version), OneUiHaptics
-│   └── ui/             # Companion AppShell (dashboard, customize, permissions, about), cover launcher/, widgets/, theme/oneui/
+│   ├── repository/     # PackageManagerAppScannerRepository (Work Profile / Private Space / Dual Messenger, live LauncherApps.Callback)
+│   ├── samsung/        # SamsungCoverHalBridge, SamsungMultiStarSyncManager, OneUiHaptics
+│   └── ui/             # Companion AppShell (dashboard, customize, permissions, about), cover launcher/ (AOD, icon packs), widgets/, theme/oneui/
 └── keyboard-floris/    # Extracted clamshell FlorisBoard keyboard engine (QWERTY, T9, DTW glide, Smartbar)
 ```
 
@@ -76,8 +76,8 @@ Run these commands from the repository root on Windows PowerShell:
 # 2. Android Lint check
 .\gradlew.bat :app:lintDebug
 
-# 3. Debug APK assembly check
-.\gradlew.bat :app:assembleDebug
+# 3. Debug & Release APK assembly check (includes R8 + resource shrinking)
+.\gradlew.bat :app:assembleDebug :app:assembleRelease
 ```
 
 ### Single Test Execution (Token Efficient)
