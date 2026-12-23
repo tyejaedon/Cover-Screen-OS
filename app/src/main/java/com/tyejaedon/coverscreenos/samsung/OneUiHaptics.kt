@@ -5,6 +5,8 @@ import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.provider.Settings
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Samsung One UI 8 crisp linear-actuator haptic feedback helper.
@@ -14,6 +16,8 @@ import android.os.VibratorManager
  * when supported by the device's haptic HAL, falling back to predefined [VibrationEffect] waveforms.
  */
 object OneUiHaptics {
+
+    private val primitiveSupportCache = ConcurrentHashMap<Int, Boolean>()
 
     enum class Event {
         /** Subtle detent tick when scrubbing sliders, page indicators, or crossing a swipe threshold. */
@@ -30,6 +34,13 @@ object OneUiHaptics {
     fun perform(context: Context, event: Event, enabled: Boolean = true) {
         if (!enabled) return
         runCatching {
+            val systemEnabled = Settings.System.getInt(
+                context.contentResolver,
+                Settings.System.HAPTIC_FEEDBACK_ENABLED,
+                1,
+            ) != 0
+            if (!systemEnabled) return
+
             val vibrator = resolveVibrator(context) ?: return
             if (!vibrator.hasVibrator()) return
 
@@ -44,14 +55,20 @@ object OneUiHaptics {
         return manager?.defaultVibrator ?: context.getSystemService(Vibrator::class.java)
     }
 
+    private fun isPrimitiveSupported(vibrator: Vibrator, primitiveId: Int): Boolean {
+        return primitiveSupportCache.getOrPut(primitiveId) {
+            vibrator.areAllPrimitivesSupported(primitiveId)
+        }
+    }
+
     internal fun buildEffect(vibrator: Vibrator, event: Event): VibrationEffect {
         return when (event) {
             Event.DETENT_TICK -> {
-                if (vibrator.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_LOW_TICK)) {
+                if (isPrimitiveSupported(vibrator, VibrationEffect.Composition.PRIMITIVE_LOW_TICK)) {
                     VibrationEffect.startComposition()
                         .addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, 0.55f)
                         .compose()
-                } else if (vibrator.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK)) {
+                } else if (isPrimitiveSupported(vibrator, VibrationEffect.Composition.PRIMITIVE_TICK)) {
                     VibrationEffect.startComposition()
                         .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.45f)
                         .compose()
@@ -60,7 +77,7 @@ object OneUiHaptics {
                 }
             }
             Event.CRISP_CLICK -> {
-                if (vibrator.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_CLICK)) {
+                if (isPrimitiveSupported(vibrator, VibrationEffect.Composition.PRIMITIVE_CLICK)) {
                     VibrationEffect.startComposition()
                         .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.72f)
                         .compose()
@@ -69,10 +86,8 @@ object OneUiHaptics {
                 }
             }
             Event.GESTURE_PROMOTE -> {
-                if (vibrator.areAllPrimitivesSupported(
-                        VibrationEffect.Composition.PRIMITIVE_QUICK_RISE,
-                        VibrationEffect.Composition.PRIMITIVE_CLICK
-                    )
+                if (isPrimitiveSupported(vibrator, VibrationEffect.Composition.PRIMITIVE_QUICK_RISE) &&
+                    isPrimitiveSupported(vibrator, VibrationEffect.Composition.PRIMITIVE_CLICK)
                 ) {
                     VibrationEffect.startComposition()
                         .addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, 0.55f)
@@ -83,7 +98,7 @@ object OneUiHaptics {
                 }
             }
             Event.DISMISS_COMMIT -> {
-                if (vibrator.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK)) {
+                if (isPrimitiveSupported(vibrator, VibrationEffect.Composition.PRIMITIVE_TICK)) {
                     VibrationEffect.startComposition()
                         .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.78f)
                         .compose()

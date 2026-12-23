@@ -59,6 +59,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -377,11 +380,15 @@ internal fun NotificationsPanelTile(
     val palette = rememberNotificationPanelPalette(isGlass = effectiveHazeState != null)
 
     // Live 60-second clock tick so "Now" -> "1m" -> "1h" and "Now"/"Earlier" buckets update while open.
+    val lifecycleOwner = LocalLifecycleOwner.current
     var nowEpochMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(DateUtils.MINUTE_IN_MILLIS)
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             nowEpochMs = System.currentTimeMillis()
+            while (true) {
+                delay(DateUtils.MINUTE_IN_MILLIS)
+                nowEpochMs = System.currentTimeMillis()
+            }
         }
     }
 

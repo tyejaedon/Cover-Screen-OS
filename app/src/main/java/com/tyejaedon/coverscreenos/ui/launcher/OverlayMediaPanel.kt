@@ -3,6 +3,7 @@ package com.tyejaedon.coverscreenos.ui
 import com.tyejaedon.coverscreenos.ui.launcher.rememberPackageIconBitmap
 import android.content.Context
 import android.content.Intent
+import androidx.lifecycle.repeatOnLifecycle
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.SystemClock
@@ -692,7 +693,9 @@ private fun MediaProgressSection(
         mutableLongStateOf(SystemClock.elapsedRealtime())
     }
 
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     LaunchedEffect(
+        lifecycleOwner,
         mediaKey,
         media.isPlaying,
         media.positionMs,
@@ -701,9 +704,12 @@ private fun MediaProgressSection(
         media.durationMs
     ) {
         if (!media.isPlaying || media.durationMs <= 0L || media.positionMs < 0L) return@LaunchedEffect
-        while (true) {
-            delay(500L)
+        lifecycleOwner.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
             nowElapsedMs = SystemClock.elapsedRealtime()
+            while (true) {
+                delay(500L)
+                nowElapsedMs = SystemClock.elapsedRealtime()
+            }
         }
     }
 

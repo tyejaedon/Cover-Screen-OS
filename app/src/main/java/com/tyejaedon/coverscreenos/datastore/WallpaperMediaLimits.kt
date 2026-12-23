@@ -38,8 +38,8 @@ object WallpaperMediaLimits {
     /** Frame-rate and total-frame caps keeping background playback smooth and battery-friendly. */
     const val MAX_FRAME_RATE = 30
     const val MAX_FRAME_COUNT = 300
-    /** Minimum per-frame delay (~33.3 ms for 30 fps, rounded up to 34 ms). */
-    const val MIN_FRAME_DELAY_MS = 34
+    /** Minimum per-frame delay (~33.3 ms for 30 fps). */
+    const val MIN_FRAME_DELAY_MS = 33
     /** Recognized ISO BMFF `ftyp` major brand codes for MP4/M4V video files. */
     private val mp4Brands = setOf("isom", "iso2", "iso5", "iso6", "mp41", "mp42", "avc1", "dash", "M4V ")
     /** Recognized ISO BMFF `ftyp` major brand codes for static HEIF/HEIC/AVIF images. */

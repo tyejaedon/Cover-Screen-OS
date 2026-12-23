@@ -2,6 +2,7 @@ package com.tyejaedon.coverscreenos.ui.launcher
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -98,12 +99,16 @@ internal object NowBarUiTestTags {
  */
 @Composable
 private fun rememberNowBarEpochTicker(enabled: Boolean): Long {
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     var nowMs by remember(enabled) { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(enabled) {
+    LaunchedEffect(enabled, lifecycleOwner) {
         if (!enabled) return@LaunchedEffect
-        while (true) {
-            delay(1_000L)
+        lifecycleOwner.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
             nowMs = System.currentTimeMillis()
+            while (true) {
+                delay(1_000L)
+                nowMs = System.currentTimeMillis()
+            }
         }
     }
     return nowMs

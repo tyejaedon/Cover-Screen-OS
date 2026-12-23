@@ -11,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -115,16 +116,20 @@ internal fun rememberUpcomingCalendarEvent(
     refreshIntervalMs: Long = 60_000L
 ): NowBriefCalendarEvent? {
     val context = LocalContext.current
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     val eventState by produceState<NowBriefCalendarEvent?>(
         initialValue = null,
         key1 = context,
-        key2 = refreshIntervalMs
+        key2 = refreshIntervalMs,
+        key3 = lifecycleOwner
     ) {
-        while (true) {
-            value = withContext(Dispatchers.IO) {
-                queryNextUpcomingCalendarEvent(context = context)
+        lifecycleOwner.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+            while (true) {
+                value = withContext(Dispatchers.IO) {
+                    queryNextUpcomingCalendarEvent(context = context)
+                }
+                delay(refreshIntervalMs.milliseconds)
             }
-            delay(refreshIntervalMs.milliseconds)
         }
     }
     return eventState

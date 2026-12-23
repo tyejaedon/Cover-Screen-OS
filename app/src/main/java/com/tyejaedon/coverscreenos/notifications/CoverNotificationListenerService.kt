@@ -65,7 +65,6 @@ class CoverNotificationListenerService : NotificationListenerService() {
     private var refreshScheduled = false
 
     /** Rebuilds the active notification and call-state snapshot on the main thread. */
-    @RequiresApi(Build.VERSION_CODES.CINNAMON_BUN)
     private val refreshRunnable = Runnable {
         refreshScheduled = false
         refreshActiveNotifications()
@@ -190,12 +189,16 @@ class CoverNotificationListenerService : NotificationListenerService() {
          */
         private fun createPendingIntentLaunchOptions(displayId: Int? = null): android.os.Bundle {
             return ActivityOptions.makeBasic().apply {
-                if (displayId != null && displayId != android.view.Display.INVALID_DISPLAY) {
+                if (displayId != null && displayId > 0) {
                     setLaunchDisplayId(displayId)
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
                     pendingIntentBackgroundActivityStartMode =
                         ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE
+                } else {
+                    @Suppress("DEPRECATION")
+                    pendingIntentBackgroundActivityStartMode =
+                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
                 }
             }.toBundle()
         }
@@ -365,8 +368,8 @@ class CoverNotificationListenerService : NotificationListenerService() {
                 )
             }.isSuccess
 
-            val targetDisplayId = runCatching { context.display.displayId }.getOrNull()
-                ?: com.tyejaedon.coverscreenos.helpers.CoverDisplayHelper(context).getCoverDisplayId()
+            val targetDisplayId = com.tyejaedon.coverscreenos.helpers.CoverDisplayHelper(context).getCoverDisplayId()
+                ?: runCatching { context.display.displayId }.getOrNull()?.takeIf { it > 0 }
 
             // App-provided PendingIntent deep-linking into the specific conversation or item.
             val contentIntent = targetSbn?.notification?.contentIntent
@@ -404,8 +407,8 @@ class CoverNotificationListenerService : NotificationListenerService() {
                 Log.d(NOTIFICATION_LOG_TAG, "Blocked source app launch while locked package=$packageName")
                 return false
             }
-            val targetDisplayId = runCatching { context.display.displayId }.getOrNull()
-                ?: com.tyejaedon.coverscreenos.helpers.CoverDisplayHelper(context).getCoverDisplayId()
+            val targetDisplayId = com.tyejaedon.coverscreenos.helpers.CoverDisplayHelper(context).getCoverDisplayId()
+                ?: runCatching { context.display.displayId }.getOrNull()?.takeIf { it > 0 }
 
             runCatching {
                 context.startService(ForegroundService.createHideOverlayIntent(context, packageName))
@@ -533,7 +536,6 @@ class CoverNotificationListenerService : NotificationListenerService() {
      * Cleans up pending refresh callbacks, unregisters every [MediaController.Callback],
      * clears active notification/call state, and detaches the singleton listener reference.
      */
-    @RequiresApi(Build.VERSION_CODES.CINNAMON_BUN)
     override fun onDestroy() {
         callbackHandler.removeCallbacks(refreshRunnable)
         refreshScheduled = false
@@ -549,7 +551,6 @@ class CoverNotificationListenerService : NotificationListenerService() {
     }
 
     /** Called by Android once the notification listener binds; primes the initial notification snapshot. */
-    @RequiresApi(Build.VERSION_CODES.CINNAMON_BUN)
     override fun onListenerConnected() {
         super.onListenerConnected()
         activeService = this
@@ -559,7 +560,6 @@ class CoverNotificationListenerService : NotificationListenerService() {
     }
 
     /** Tears down media callbacks and clears cover notification state when unbound by the OS. */
-    @RequiresApi(Build.VERSION_CODES.CINNAMON_BUN)
     override fun onListenerDisconnected() {
         callbackHandler.removeCallbacks(refreshRunnable)
         refreshScheduled = false
@@ -576,28 +576,24 @@ class CoverNotificationListenerService : NotificationListenerService() {
     }
 
     /** Schedules a coalesced snapshot refresh when a notification is posted or updated. */
-    @RequiresApi(Build.VERSION_CODES.CINNAMON_BUN)
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         super.onNotificationPosted(sbn)
         scheduleNotificationRefresh()
     }
 
     /** Schedules a coalesced snapshot refresh when a notification is dismissed or canceled. */
-    @RequiresApi(Build.VERSION_CODES.CINNAMON_BUN)
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         super.onNotificationRemoved(sbn)
         scheduleNotificationRefresh()
     }
 
     /** Schedules a coalesced snapshot refresh when Android updates notification ranking or importance. */
-    @RequiresApi(Build.VERSION_CODES.CINNAMON_BUN)
     override fun onNotificationRankingUpdate(rankingMap: RankingMap?) {
         super.onNotificationRankingUpdate(rankingMap)
         scheduleNotificationRefresh()
     }
 
     /** Schedules at most one pending refresh on [callbackHandler] while the listener is connected. */
-    @RequiresApi(Build.VERSION_CODES.CINNAMON_BUN)
     private fun scheduleNotificationRefresh() {
         if (!listenerConnected) return
         if (refreshScheduled) return
@@ -611,7 +607,6 @@ class CoverNotificationListenerService : NotificationListenerService() {
      * bindings, emits sorted [CoverNotificationModel] items, and notifies [ForegroundService]
      * if an active call notification is present.
      */
-    @RequiresApi(Build.VERSION_CODES.CINNAMON_BUN)
     private fun refreshActiveNotifications() {
         // Live snapshot of all system status-bar notifications queried over Binder IPC.
         val activeSbns = runCatching {
@@ -705,7 +700,6 @@ class CoverNotificationListenerService : NotificationListenerService() {
      * controllers and attaching [MediaController.Callback] listeners for newly discovered sessions
      * so playback state/metadata updates push refreshes immediately without polling.
      */
-    @RequiresApi(Build.VERSION_CODES.CINNAMON_BUN)
     private fun syncMediaControllers(activeSbns: List<StatusBarNotification>) {
         // Desired notification key -> MediaSession.Token map from the current active notification snapshot.
         val desiredTokens = mutableMapOf<String, MediaSession.Token>()
@@ -866,7 +860,6 @@ class CoverNotificationListenerService : NotificationListenerService() {
      * applying [NotificationVisibilityFilter], enriching media notifications with live
      * [MediaController] metadata, and attaching Android shade [Ranking] priority fields.
      */
-    @RequiresApi(Build.VERSION_CODES.CINNAMON_BUN)
     private fun StatusBarNotification.toCoverNotificationModel(
         ranking: Ranking? = null
     ): CoverNotificationModel? {
