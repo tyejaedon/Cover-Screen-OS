@@ -85,7 +85,7 @@ class CoverClipboardInjectionRestoreTest {
     }
 
     @Test
-    fun `injectDeltaViaClipboard clears temporary clip when clipboard was previously empty`() {
+    fun `injectDeltaViaClipboard marks clip sensitive and avoids clearPrimaryClip when previousClip is null`() {
         val service = Robolectric.buildService(CoverInputAccessibilityService::class.java).create().get()
         val clipboard = RuntimeEnvironment.getApplication()
             .getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -96,11 +96,15 @@ class CoverClipboardInjectionRestoreTest {
 
         assertTrue(service.injectDeltaViaClipboard(delta = delta, targetNode = node, clipboard = clipboard))
         assertEquals("hi", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+        assertTrue(
+            clipboard.primaryClipDescription?.extras
+                ?.getBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE) == true
+        )
 
         shadowOf(RuntimeEnvironment.getApplication().mainLooper)
             .idleFor(CLIPBOARD_RESTORE_DELAY_MS + 50L, TimeUnit.MILLISECONDS)
 
-        assertNull(clipboard.primaryClip)
+        assertEquals("hi", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
     }
 
     @Test

@@ -91,6 +91,12 @@ internal class CoverVoiceDictationController(
     fun startListening() {
         if (isListening) return
 
+        val keyguard = appContext.getSystemService(android.app.KeyguardManager::class.java)
+        if (keyguard?.isDeviceLocked == true) {
+            notifyStatus("Unlock device to use voice input")
+            return
+        }
+
         val hasAudioPermission = ContextCompat.checkSelfPermission(
             appContext,
             Manifest.permission.RECORD_AUDIO
@@ -213,17 +219,13 @@ internal class CoverVoiceDictationController(
         }.getOrNull()
     }
 
-    /** Relays dictation status via [onStatusChanged] or a brief fallback Toast if unset. */
+    /** Relays dictation status via [onStatusChanged] without posting Toasts to Display 0. */
     private fun notifyStatus(message: String) {
         val listener = onStatusChanged
         if (listener != null) {
             listener(message)
         } else {
-            mainHandler.post {
-                runCatching {
-                    Toast.makeText(appContext, message, Toast.LENGTH_SHORT).show()
-                }
-            }
+            Log.d(TAG, "Dictation status: $message")
         }
     }
 }

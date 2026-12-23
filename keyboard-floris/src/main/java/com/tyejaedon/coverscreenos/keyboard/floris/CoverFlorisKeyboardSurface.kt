@@ -574,16 +574,18 @@ fun CoverFlorisKeyboardSurface(
                                         if (isGliding && sampledPoints.size >= 2) {
                                             change?.consume()
                                             val normalized = normalizeGlidePathToQwerty(sampledPoints, w, h)
-                                            val decoded = inputManager.handleGlideGesture(normalized)
-                                            val topWord = decoded.firstOrNull()?.word
-                                            if (topWord != null) {
-                                                // Mirror space-separated word commit into the local fallback buffer.
-                                                internalBuffer = if (internalBuffer.isNotEmpty() && !internalBuffer.last().isWhitespace()) {
-                                                    "$internalBuffer $topWord"
-                                                } else {
-                                                    internalBuffer + topWord
+                                            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main.immediate).launch {
+                                                val decoded = inputManager.handleGlideGestureOffMain(normalized)
+                                                val topWord = decoded.firstOrNull()?.word
+                                                if (topWord != null) {
+                                                    // Mirror space-separated word commit into the local fallback buffer.
+                                                    internalBuffer = if (internalBuffer.isNotEmpty() && !internalBuffer.last().isWhitespace()) {
+                                                        "$internalBuffer $topWord"
+                                                    } else {
+                                                        internalBuffer + topWord
+                                                    }
+                                                    onGlideCommitted?.invoke(topWord, decoded.map { it.word })
                                                 }
-                                                onGlideCommitted?.invoke(topWord, decoded.map { it.word })
                                             }
                                         }
                                         activeGlideTrail = emptyList()
@@ -736,7 +738,7 @@ fun CoverFlorisKeyboardSurface(
                                                     }
                                                     true
                                                 }
-                                                keyItem.popupSet.main != null -> {
+                                                keyItem.popupSet.main != null && keyItem.popupOptions.isEmpty() -> {
                                                     val mainPopup = keyItem.popupSet.main.label
                                                     if (mainPopup.length == 1) {
                                                         emitChar(mainPopup[0])

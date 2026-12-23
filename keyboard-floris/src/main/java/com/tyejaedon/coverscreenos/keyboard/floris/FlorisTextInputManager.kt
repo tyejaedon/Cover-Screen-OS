@@ -413,4 +413,29 @@ class FlorisTextInputManager(
         }
         return candidates
     }
+
+    suspend fun handleGlideGestureOffMain(normalizedPoints: List<Offset>): List<CandidateWord> {
+        val decoder = glideDecoderProvider?.invoke() ?: return emptyList()
+        val rawCandidates = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            decoder.decodeGlidePath(normalizedPoints, limit = 8)
+        }
+        val candidates = if (wordFilter != null) {
+            rawCandidates.filter { wordFilter.invoke(it.word) }.take(5)
+        } else {
+            rawCandidates.take(5)
+        }
+        val top = candidates.firstOrNull()
+        if (top != null) {
+            lastClearedText = null
+            resetT9Composing()
+            val before = bridge.getSurroundingText(50, 0).textBefore
+            val needsLeadingSpace = before.isNotEmpty() && !before.last().isWhitespace()
+            if (needsLeadingSpace) {
+                bridge.insertText(" ${top.word}")
+            } else {
+                bridge.insertText(top.word)
+            }
+        }
+        return candidates
+    }
 }

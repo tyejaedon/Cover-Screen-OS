@@ -704,7 +704,7 @@ class CoverInputAccessibilityService : AccessibilityService() {
         }
 
         val previousClip = runCatching { clipboard.primaryClip }.getOrNull()
-        clipboard.setPrimaryClip(ClipData.newPlainText(INTERNAL_CLIP_LABEL, delta.insert))
+        clipboard.setPrimaryClip(createSensitiveClip(delta.insert))
         runCatching { node.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }
         val ok = node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
         if (ok) {
@@ -714,6 +714,14 @@ class CoverInputAccessibilityService : AccessibilityService() {
         }
         Log.d(TAG, "injectDeltaViaClipboard result=$ok insertLen=${delta.insert.length} pkg=${node.packageName}")
         return ok
+    }
+
+    private fun createSensitiveClip(text: String): ClipData {
+        return ClipData.newPlainText(INTERNAL_CLIP_LABEL, text).apply {
+            description.extras = android.os.PersistableBundle().apply {
+                putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+            }
+        }
     }
 
     /**
@@ -762,7 +770,7 @@ class CoverInputAccessibilityService : AccessibilityService() {
             }
         }
         val previousClip = runCatching { clipboard.primaryClip }.getOrNull()
-        clipboard.setPrimaryClip(ClipData.newPlainText(INTERNAL_CLIP_LABEL, text))
+        clipboard.setPrimaryClip(createSensitiveClip(text))
         runCatching { node.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }
         val ok = node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
         if (ok) {
@@ -782,18 +790,15 @@ class CoverInputAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * Restores [previousClip] (or clears primary clip when null) only if the current system
-     * clipboard still holds our temporary [INTERNAL_CLIP_LABEL] payload.
+     * Restores [previousClip] only if non-null and the current system clipboard still holds
+     * our temporary [INTERNAL_CLIP_LABEL] payload (never calls clearPrimaryClip on null,
+     * since Android 14+ background clipboard reads return null even when user data exists).
      */
     internal fun restoreClipboardIfInternal(clipboard: ClipboardManager, previousClip: ClipData?) {
         runCatching {
             val currentLabel = clipboard.primaryClipDescription?.label?.toString()
-            if (currentLabel == INTERNAL_CLIP_LABEL) {
-                if (previousClip != null) {
-                    clipboard.setPrimaryClip(previousClip)
-                } else {
-                    clipboard.clearPrimaryClip()
-                }
+            if (currentLabel == INTERNAL_CLIP_LABEL && previousClip != null) {
+                clipboard.setPrimaryClip(previousClip)
             }
         }
     }
