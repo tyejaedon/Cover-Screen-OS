@@ -2,6 +2,7 @@ package com.tyejaedon.coverscreenos.ui.launcher
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background

@@ -3,6 +3,7 @@ package com.tyejaedon.coverscreenos.ui
 import com.tyejaedon.coverscreenos.ui.launcher.rememberPackageIconBitmap
 import android.content.Context
 import android.content.Intent
+import androidx.lifecycle.repeatOnLifecycle
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.SystemClock
