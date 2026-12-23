@@ -11,7 +11,7 @@ class CoverKeyboardNlpIncognitoTest {
         try {
             val token = "xyzzysupersecretincognito"
             CoverKeyboardNlpManager.learnWord(token)
-            val candidates = CoverKeyboardNlpManager.suggestCompletions(token)
+            val candidates = CoverKeyboardNlpManager.trieDictionary.suggest(token, limit = 5)
             assertFalse(candidates.any { it.word == token })
         } finally {
             CoverKeyboardNlpManager.setIncognitoMode(false)
