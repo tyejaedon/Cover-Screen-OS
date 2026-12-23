@@ -306,6 +306,7 @@ fun CoverAppWidgetHostTile(
                                 }
                             }
                         }
+                        }
                     }
                 }
 
