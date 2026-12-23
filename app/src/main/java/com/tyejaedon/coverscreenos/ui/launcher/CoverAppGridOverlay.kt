@@ -245,7 +245,7 @@ fun CoverAppGridOverlay(
 
     val appCacheVersion by com.tyejaedon.coverscreenos.repository.PackageManagerAppScannerRepository
         .cacheVersionFlow
-        .collectAsStateWithLifecycle()
+        .collectAsState()
 
     // Async state holding the scanned launchable apps list once shouldLoadApps transitions to true.
     val appsState = produceState(

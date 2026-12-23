@@ -2,13 +2,19 @@ package com.tyejaedon.coverscreenos.ui.dashboard
 
 import android.content.res.Configuration
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material3.AlertDialog
@@ -16,15 +22,21 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.tyejaedon.coverscreenos.datastore.CoverClockFormat
+import com.tyejaedon.coverscreenos.datastore.LauncherSettings
+import com.tyejaedon.coverscreenos.datastore.LauncherSettingsStore
 import com.tyejaedon.coverscreenos.BuildConfig
 import com.tyejaedon.coverscreenos.ui.appshell.TopBarStatusChip
 import com.tyejaedon.coverscreenos.ui.permissions.FeatureDegradedNotice
@@ -144,9 +156,9 @@ fun DashboardScreen(
 
     // Live scaled cover-aspect preview reflecting the user's current customization settings.
     if (previewVisible) {
-        val context = androidx.compose.ui.platform.LocalContext.current
-        val settingsStore = remember(context) { com.tyejaedon.coverscreenos.datastore.LauncherSettingsStore(context.applicationContext) }
-        val settings by settingsStore.settings.collectAsState(initial = com.tyejaedon.coverscreenos.datastore.LauncherSettings())
+        val context = LocalContext.current
+        val settingsStore = remember(context) { LauncherSettingsStore(context.applicationContext) }
+        val settings by settingsStore.settings.collectAsState(initial = LauncherSettings())
         val accentPreview = Color(settings.accentColor.argb.toInt())
 
         AlertDialog(
@@ -162,11 +174,11 @@ fun DashboardScreen(
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    androidx.compose.foundation.layout.Box(
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .androidx.compose.foundation.layout.aspectRatio(1.06f)
-                            .androidx.compose.ui.draw.clip(androidx.compose.foundation.shape.RoundedCornerShape(settings.panelCornerRadiusDp.dp))
+                            .aspectRatio(1.06f)
+                            .clip(RoundedCornerShape(settings.panelCornerRadiusDp.dp))
                             .background(Color(0xFF0E1117).copy(alpha = (0.75f + settings.wallpaperDimAmount * 0.25f).coerceIn(0.6f, 1f)))
                             .padding(14.dp)
                     ) {
@@ -176,7 +188,7 @@ fun DashboardScreen(
                         ) {
                             Column {
                                 Text(
-                                    text = if (settings.clockFormat == com.tyejaedon.coverscreenos.datastore.CoverClockFormat.H24) "14:30" else "2:30 PM",
+                                    text = if (settings.clockFormat == CoverClockFormat.H24) "14:30" else "2:30 PM",
                                     style = OneUITheme.typography.titleLarge,
                                     color = Color.White
                                 )
@@ -187,23 +199,23 @@ fun DashboardScreen(
                                 )
                             }
                             if (settings.isDockVisible) {
-                                androidx.compose.foundation.layout.Row(
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .background(
                                             Color.White.copy(alpha = 0.14f),
-                                            shape = androidx.compose.foundation.shape.RoundedCornerShape(settings.panelCornerRadiusDp.dp)
+                                            shape = RoundedCornerShape(settings.panelCornerRadiusDp.dp)
                                         )
                                         .padding(horizontal = 12.dp, vertical = 8.dp),
                                     horizontalArrangement = Arrangement.SpaceEvenly
                                 ) {
                                     repeat(4) { idx ->
-                                        androidx.compose.foundation.layout.Box(
+                                        Box(
                                             modifier = Modifier
-                                                .androidx.compose.foundation.layout.size(22.dp)
+                                                .size(22.dp)
                                                 .background(
                                                     if (idx == 3 && settings.dockSlotFourAllApps) accentPreview else Color.White.copy(alpha = 0.35f),
-                                                    shape = androidx.compose.foundation.shape.CircleShape
+                                                    shape = CircleShape
                                                 )
                                         )
                                     }
