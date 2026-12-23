@@ -218,6 +218,7 @@ fun CoverAppGridOverlay(
     bottomBarSwipeLeftAction: BottomBarSwipeAction = BottomBarSwipeAction.BACK,
     bottomBarSwipeRightAction: BottomBarSwipeAction = BottomBarSwipeAction.RECENTS,
     systemHapticsEnabled: Boolean = true,
+    hiddenPackages: Set<String> = emptySet(),
     onHideOngoingNotificationsChanged: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -248,7 +249,7 @@ fun CoverAppGridOverlay(
 
     val appCacheVersion by com.tyejaedon.coverscreenos.repository.PackageManagerAppScannerRepository
         .cacheVersionFlow
-        .collectAsState()
+        .collectAsStateWithLifecycle()
 
     // Async state holding the scanned launchable apps list once shouldLoadApps transitions to true.
     val appsState = produceState(
@@ -290,8 +291,14 @@ fun CoverAppGridOverlay(
     // Remembered live battery percentage and charging status from sticky/broadcast updates.
     val batteryStatus = rememberBatteryStatus()
 
-    // Current scanned app list and live active notifications streamed from NotificationListenerService.
-    val apps = appsState.value
+    // Current scanned app list (excluding hidden packages while locked) and live active notifications.
+    val apps = remember(appsState.value, hiddenPackages, isDeviceLocked) {
+        if (hiddenPackages.isEmpty()) {
+            appsState.value
+        } else {
+            appsState.value.filterNot { it.packageName in hiddenPackages }
+        }
+    }
     val notifications by CoverNotificationListenerService.activeNotificationsFlow().collectAsStateWithLifecycle()
     // Active search filter shared across the search overlay (T9/IME/voice) and app grid pagination.
     var searchQuery by remember { mutableStateOf("") }
