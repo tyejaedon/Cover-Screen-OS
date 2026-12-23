@@ -155,7 +155,7 @@ class ShizukuLaunchTransport : CoverLaunchTransport, PrivilegedCoverCapabilities
             )
             if (binderResult.isSuccess) {
                 val code = binderResult.getOrDefault(-1)
-                if (code >= 0) {
+                if (isStartResultSuccessful(code)) {
                     return@withContext CoverLaunchOutcome.LaunchedOnCover(
                         transport = tier,
                         displayId = request.targetDisplayId,
@@ -191,18 +191,35 @@ class ShizukuLaunchTransport : CoverLaunchTransport, PrivilegedCoverCapabilities
         if (!runCatching { Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED }.getOrDefault(false)) {
             return@withContext null
         }
+        var process: Process? = null
         runCatching {
-            val process = newShizukuProcess(arrayOf("sh", "-c", command))
-            val output = BufferedReader(InputStreamReader(process.inputStream)).use { reader ->
+            val proc = newShizukuProcess(arrayOf("sh", "-c", command))
+            process = proc
+            var errText = ""
+            val stderrReader = Thread {
+                errText = runCatching {
+                    BufferedReader(InputStreamReader(proc.errorStream)).use { it.readText() }
+                }.getOrDefault("")
+            }.apply {
+                isDaemon = true
+                name = "shizuku-stderr-drain"
+                start()
+            }
+            val output = BufferedReader(InputStreamReader(proc.inputStream)).use { reader ->
                 reader.readText()
             }
-            val err = BufferedReader(InputStreamReader(process.errorStream)).use { reader ->
-                reader.readText()
+            val finished = proc.waitFor(COMMAND_TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS)
+            if (!finished) {
+                proc.destroy()
+                stderrReader.join(250)
+                error("Shizuku command timed out after ${COMMAND_TIMEOUT_SECONDS}s")
             }
-            val exitCode = process.waitFor()
-            val combined = if (err.isBlank()) output else "$output\n$err".trim()
+            stderrReader.join(500)
+            val exitCode = proc.exitValue()
+            val combined = if (errText.isBlank()) output else "$output\n$errText".trim()
             exitCode to combined
         }.onFailure { error ->
+            runCatching { process?.destroy() }
             Log.w(LOG_TAG, "Shizuku command failed: ${error.message}")
         }.getOrNull()
     }
@@ -213,6 +230,7 @@ class ShizukuLaunchTransport : CoverLaunchTransport, PrivilegedCoverCapabilities
         displayId: Int,
         userId: Int
     ): Result<Int> = runCatching {
+        HiddenApiCompat.ensureExemptions()
         val rawBinder = SystemServiceHelper.getSystemService("activity_task")
             ?: error("activity_task service binder unavailable")
         val wrappedBinder: IBinder = ShizukuBinderWrapper(rawBinder)
@@ -312,7 +330,11 @@ class ShizukuLaunchTransport : CoverLaunchTransport, PrivilegedCoverCapabilities
         private const val LOG_TAG = "ShizukuLaunchTransport"
         private const val SHIZUKU_PERMISSION_REQUEST_CODE = 7401
         private const val SHELL_PACKAGE = "com.android.shell"
+        private const val COMMAND_TIMEOUT_SECONDS = 5L
         const val SHIZUKU_MANAGER_PACKAGE = "moe.shizuku.privileged.api"
+
+        /** AOSP ActivityManager.isStartResultSuccessful(): 0..99 succeed, 100+ (e.g. START_ABORTED) fail. */
+        internal fun isStartResultSuccessful(code: Int): Boolean = code in 0..99
 
         internal fun buildStartActivityShellCommand(
             request: CoverLaunchRequest,

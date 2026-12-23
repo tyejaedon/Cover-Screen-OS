@@ -89,6 +89,7 @@ class CoverLaunchTransportRouter private constructor(context: Context) {
     }
 
     fun onOverlayAttached() {
+        shizukuTransport.registerLifecycleListeners(appContext)
         adbTransport.preWarmIfPairedAsync()
         dpiController.resetIfOverriddenAsync { activePrivilegedCapabilities() }
     }
@@ -98,14 +99,18 @@ class CoverLaunchTransportRouter private constructor(context: Context) {
     }
 
     fun onScreenTurnedOffOrUnfolded() {
-        dpiController.resetIfOverriddenAsync { activePrivilegedCapabilities() }
-        adbTransport.suspendForScreenOffOrUnfold()
+        scope.launch {
+            dpiController.resetIfOverridden { activePrivilegedCapabilities() }
+            adbTransport.suspendForScreenOffOrUnfold()
+        }
     }
 
     fun shutdown() {
-        dpiController.resetIfOverriddenAsync { activePrivilegedCapabilities() }
-        shizukuTransport.unregisterLifecycleListeners()
-        adbTransport.shutdown()
+        scope.launch {
+            dpiController.resetIfOverridden { activePrivilegedCapabilities() }
+            shizukuTransport.unregisterLifecycleListeners()
+            adbTransport.shutdown()
+        }
     }
 
     /**
@@ -141,9 +146,9 @@ class CoverLaunchTransportRouter private constructor(context: Context) {
             suppressOverlayViaService = suppressOverlayViaService
         )
 
-        profile?.customDpi?.let { dpi ->
-            dpiController.applyOverrideAsync(targetDisplayId, dpi) { activePrivilegedCapabilities() }
-        }
+        val appliedDpi = profile?.customDpi?.let { dpi ->
+            dpiController.applyOverride(targetDisplayId, dpi) { activePrivilegedCapabilities() }
+        } ?: false
 
         val orderedTransports = selectTransportOrder(preferred)
         var lastFailure: CoverLaunchOutcome? = null
@@ -157,6 +162,10 @@ class CoverLaunchTransportRouter private constructor(context: Context) {
                 return outcome
             }
             lastFailure = outcome
+        }
+
+        if (appliedDpi) {
+            dpiController.resetIfOverridden { activePrivilegedCapabilities() }
         }
 
         val finalOutcome = lastFailure ?: CoverLaunchOutcome.TargetUnavailable(
@@ -182,7 +191,7 @@ class CoverLaunchTransportRouter private constructor(context: Context) {
         shizuku: ShizukuLaunchTransport.ShizukuState,
         adb: AdbWirelessLaunchTransport.WirelessAdbState
     ) {
-        _status.value = LaunchTransportStatus(
+        val nextStatus = LaunchTransportStatus(
             shizukuInstalled = shizuku.installed,
             shizukuRunning = shizuku.binderAlive,
             shizukuAuthorized = shizuku.authorized,
@@ -191,6 +200,10 @@ class CoverLaunchTransportRouter private constructor(context: Context) {
             adbConnecting = adb.isConnecting,
             adbLastError = adb.lastError
         )
+        _status.value = nextStatus
+        if (nextStatus.isPrivilegedReady && dpiController.hasPendingReset) {
+            dpiController.resetIfOverriddenAsync { activePrivilegedCapabilities() }
+        }
     }
 
     companion object {

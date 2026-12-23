@@ -66,4 +66,45 @@ class FoundationAndLaunchFixesTest {
 
         assertNull(CoverAppLauncher.resolveStrictCoverDisplayId(context, null))
     }
+
+    @Test
+    fun `ShizukuLaunchTransport isStartResultSuccessful rejects codes 100 and above`() {
+        org.junit.Assert.assertTrue(ShizukuLaunchTransport.isStartResultSuccessful(0))
+        org.junit.Assert.assertTrue(ShizukuLaunchTransport.isStartResultSuccessful(2))
+        org.junit.Assert.assertTrue(ShizukuLaunchTransport.isStartResultSuccessful(99))
+        org.junit.Assert.assertFalse(ShizukuLaunchTransport.isStartResultSuccessful(-1))
+        org.junit.Assert.assertFalse(ShizukuLaunchTransport.isStartResultSuccessful(100))
+        org.junit.Assert.assertFalse(ShizukuLaunchTransport.isStartResultSuccessful(102))
+    }
+
+    @Test
+    fun `CoverDisplayDpiController persists pending reset synchronously and clears on reset`() = kotlinx.coroutines.runBlocking {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<Context>()
+        val appliedCalls = mutableListOf<Pair<Int, Int>>()
+        val resetCalls = mutableListOf<Int>()
+        val fakeCaps = object : PrivilegedCoverCapabilities {
+            override suspend fun executeCommand(command: String): Pair<Int, String> = 0 to ""
+            override suspend fun applyDisplayDensity(displayId: Int, densityDpi: Int): Boolean {
+                appliedCalls += displayId to densityDpi
+                return true
+            }
+            override suspend fun resetDisplayDensity(displayId: Int): Boolean {
+                resetCalls += displayId
+                return true
+            }
+        }
+
+        val controller = CoverDisplayDpiController(context)
+        val ok = controller.applyOverride(displayId = 1, customDpi = 280) { fakeCaps }
+        org.junit.Assert.assertTrue(ok)
+        org.junit.Assert.assertTrue(controller.hasPendingReset)
+        assertEquals(listOf(1 to 280), appliedCalls)
+
+        // New instance simulates process restart after crash: must still see pending reset.
+        val restarted = CoverDisplayDpiController(context)
+        org.junit.Assert.assertTrue(restarted.hasPendingReset)
+        org.junit.Assert.assertTrue(restarted.resetIfOverridden { fakeCaps })
+        org.junit.Assert.assertFalse(restarted.hasPendingReset)
+        assertEquals(listOf(1), resetCalls)
+    }
 }

@@ -597,37 +597,48 @@ class ForegroundService : Service() {
                     false
                 } else {
                     recentAppsTracker.setRecentsSheetVisible(false)
-                    val canUsePrivilegedAsync =
+                    val launchStatus = launchTransportRouter.status.value
+                    val canUseRouterAsync =
                         !coverDisplayHelper.isDeviceLocked.value &&
                             coverDisplayId != null &&
-                            launchTransportRouter.status.value.isPrivilegedReady
+                            (launchStatus.isPrivilegedReady || launchStatus.adbPaired)
 
-                    if (canUsePrivilegedAsync) {
+                    if (canUseRouterAsync) {
                         serviceScope.launch {
-                            val outcome = launchTransportRouter.launchApp(
-                                context = appContext,
-                                appModel = appModel,
-                                targetDisplayId = coverDisplayId,
-                                suppressOverlayViaService = false
-                            )
-                            val ok = outcome.isDispatched
-                            if (ok) {
-                                recentAppsTracker.recordAppActive(packageName)
+                            var ok = false
+                            try {
+                                val outcome = launchTransportRouter.launchApp(
+                                    context = appContext,
+                                    appModel = appModel,
+                                    targetDisplayId = coverDisplayId,
+                                    suppressOverlayViaService = false
+                                )
+                                ok = outcome.isDispatched
+                                if (ok) {
+                                    recentAppsTracker.recordAppActive(packageName)
+                                }
+                            } catch (t: Throwable) {
+                                Log.w(LOG_TAG, "Async cover launch threw for $packageName: ${t.message}")
+                            } finally {
+                                launchCoordinator.completeLaunch(packageName = packageName, launchDispatched = ok)
                             }
-                            launchCoordinator.completeLaunch(packageName = packageName, launchDispatched = ok)
                         }
                         true
                     } else {
-                        val launched = CoverAppLauncher.launchPackageOnDisplay(
-                            context = appContext,
-                            packageName = packageName,
-                            displayId = coverDisplayId,
-                            suppressOverlayViaService = false
-                        )
-                        if (launched) {
-                            recentAppsTracker.recordAppActive(packageName)
+                        var launched = false
+                        try {
+                            launched = CoverAppLauncher.launchPackageOnDisplay(
+                                context = appContext,
+                                packageName = packageName,
+                                displayId = coverDisplayId,
+                                suppressOverlayViaService = false
+                            )
+                            if (launched) {
+                                recentAppsTracker.recordAppActive(packageName)
+                            }
+                        } finally {
+                            launchCoordinator.completeLaunch(packageName = packageName, launchDispatched = launched)
                         }
-                        launchCoordinator.completeLaunch(packageName = packageName, launchDispatched = launched)
                         launched
                     }
                 }

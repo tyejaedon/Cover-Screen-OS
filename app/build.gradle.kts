@@ -97,6 +97,7 @@ dependencies {
     implementation(libs.haze.materials)
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)
+    implementation(libs.hiddenapibypass)
     implementation(project(":keyboard-floris"))
 
     androidTestImplementation(platform(libs.androidx.compose.bom))

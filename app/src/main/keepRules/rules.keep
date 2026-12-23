@@ -26,3 +26,8 @@
 -keepclassmembers class android.app.IActivityTaskManager {
     *;
 }
+
+# Samsung One UI HAL reflection targets used by SamsungCoverHalBridge
+-keep class com.samsung.android.feature.SemFloatingFeature { *; }
+-keep class com.samsung.android.view.SemWindowManager { *; }
+-keep class org.lsposed.hiddenapibypass.** { *; }
