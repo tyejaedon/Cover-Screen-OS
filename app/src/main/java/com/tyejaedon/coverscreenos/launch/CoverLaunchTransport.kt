@@ -44,6 +44,23 @@ interface PrivilegedCoverCapabilities {
         return result.first == 0
     }
 
+    /** Locks cover display [displayId] to [rotation] (`0..3`) via `cmd window`. */
+    suspend fun applyCoverRotation(displayId: Int, rotation: Int): Boolean {
+        if (displayId <= 0 || rotation !in 0..3) return false
+        val fixed = executeCommand("cmd window fixed-to-user-rotation -d $displayId enabled") ?: return false
+        if (fixed.first != 0) return false
+        val locked = executeCommand("cmd window user-rotation -d $displayId lock $rotation") ?: return false
+        return locked.first == 0
+    }
+
+    /** Restores free rotation on cover display [displayId]. */
+    suspend fun resetCoverRotation(displayId: Int): Boolean {
+        if (displayId <= 0) return false
+        val free = executeCommand("cmd window user-rotation -d $displayId free") ?: return false
+        executeCommand("cmd window fixed-to-user-rotation -d $displayId disabled")
+        return free.first == 0
+    }
+
     /** Enables Cover-Screen-OS's T9 IME via shell so users skip nested keyboard settings. */
     suspend fun enableCoverIme(imeComponent: String): Boolean {
         if (!isValidComponentName(imeComponent)) return false
