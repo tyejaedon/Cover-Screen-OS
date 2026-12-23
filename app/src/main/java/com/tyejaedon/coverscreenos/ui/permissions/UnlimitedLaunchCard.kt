@@ -244,6 +244,31 @@ fun UnlimitedLaunchCard(modifier: Modifier = Modifier) {
                 ) {
                     Text("Enable Silent Widgets & IME")
                 }
+
+                if (android.os.Build.MANUFACTURER.equals("samsung", ignoreCase = true)) {
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch {
+                                val granted = com.tyejaedon.coverscreenos.samsung.SamsungMultiStarSyncManager
+                                    .hasWriteSecureSettings(context) || router.grantWriteSecureSettings()
+                                val synced = if (granted) {
+                                    com.tyejaedon.coverscreenos.samsung.SamsungMultiStarSyncManager.syncNow(context)
+                                } else {
+                                    false
+                                }
+                                feedbackMessage = if (synced) {
+                                    "MultiStar cover allowlist synced for reboot resilience."
+                                } else {
+                                    "Could not sync MultiStar allowlist; ensure ADB/Shizuku is active."
+                                }
+                            }
+                        },
+                        shape = CircleShape,
+                        modifier = Modifier.coverMinimumTouchTarget()
+                    ) {
+                        Text("Sync MultiStar Allowlist")
+                    }
+                }
             }
         }
 
