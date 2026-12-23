@@ -30,8 +30,10 @@ class LockStatusReceiver(
             Intent.ACTION_SCREEN_OFF -> true
             // ACTION_USER_PRESENT fires when the user dismisses the keyguard; ACTION_USER_UNLOCKED
             // fires when Direct Boot credential-encrypted storage becomes available.
-            Intent.ACTION_USER_PRESENT,
-            Intent.ACTION_USER_UNLOCKED -> false
+            Intent.ACTION_USER_PRESENT -> false
+            // ACTION_USER_UNLOCKED fires when CE storage / a secondary profile unlocks, which does
+            // not guarantee the keyguard is dismissed — query KeyguardManager directly.
+            Intent.ACTION_USER_UNLOCKED,
             // Waking the screen does not imply unlock, so query KeyguardManager directly.
             Intent.ACTION_SCREEN_ON -> currentLockStatus(context)
             else -> return
@@ -44,16 +46,15 @@ class LockStatusReceiver(
         /**
          * Queries [KeyguardManager] for the device's instantaneous lock state.
          *
-         * Prefers [KeyguardManager.isDeviceLocked] (whether credential unlock is required),
-         * falls back to [KeyguardManager.isKeyguardLocked], and defaults conservatively to `true`
+         * Returns `true` when either [KeyguardManager.isDeviceLocked] or
+         * [KeyguardManager.isKeyguardLocked] is `true`, and defaults fail-closed to `true`
          * if the system service is unavailable.
          */
         fun currentLockStatus(context: Context): Boolean {
             // Android KeyguardManager system service handle used to inspect PIN/biometric/lockscreen state.
             val keyguardManager = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-            return keyguardManager?.isDeviceLocked
-                ?: keyguardManager?.isKeyguardLocked
-                ?: true
+                ?: return true
+            return keyguardManager.isDeviceLocked || keyguardManager.isKeyguardLocked
         }
 
         /**

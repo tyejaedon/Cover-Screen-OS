@@ -150,7 +150,6 @@ class UnlockBridgeActivity : FragmentActivity() {
             targetIntent: Intent?,
             displayId: Int?
         ): Boolean {
-            val resolvedTargetIntent = targetIntent ?: PendingUnlockIntentStore.consumeIfMatching(packageName)
             val nowElapsedMs = SystemClock.elapsedRealtime()
             if (requestInProgress) {
                 val elapsedSinceStartMs = (nowElapsedMs - requestStartedAtElapsedMs).coerceAtLeast(0L)
@@ -163,6 +162,7 @@ class UnlockBridgeActivity : FragmentActivity() {
                 pendingIntentPayloads.clear()
             }
 
+            val resolvedTargetIntent = targetIntent ?: PendingUnlockIntentStore.consumeIfMatching(packageName)
             requestInProgress = true
             requestStartedAtElapsedMs = nowElapsedMs
             val requestId = UUID.randomUUID().toString()
@@ -279,7 +279,7 @@ class UnlockBridgeActivity : FragmentActivity() {
 
         // Android's lockscreen manager; checked early so already-unlocked phones skip BiometricPrompt.
         val keyguardManager = getSystemService(KeyguardManager::class.java)
-        if (keyguardManager != null && !keyguardManager.isKeyguardLocked) {
+        if (keyguardManager != null && !keyguardManager.isDeviceLocked && !keyguardManager.isKeyguardLocked) {
             Log.d(LOG_TAG, "Device already unlocked on bridge start requestId=${request.requestId}")
             completeAndFinish(reason = "already_unlocked_on_create") {
                 dispatchLaunchAfterUnlock(request)
@@ -469,14 +469,12 @@ class UnlockBridgeActivity : FragmentActivity() {
         // Android's keyguard controller used to drop the lockscreen curtain after authentication.
         val keyguardManager = getSystemService(KeyguardManager::class.java)
         if (keyguardManager == null) {
-            Log.w(LOG_TAG, "KeyguardManager unavailable; dispatching launch without explicit dismiss requestId=${request.requestId}")
-            completeAndFinish(reason = "auth_succeeded_no_keyguard_manager") {
-                dispatchLaunchAfterUnlock(request)
-            }
+            Log.w(LOG_TAG, "KeyguardManager unavailable; failing closed requestId=${request.requestId}")
+            completeAndFinish(reason = "keyguard_manager_unavailable")
             return
         }
 
-        if (!keyguardManager.isKeyguardLocked) {
+        if (!keyguardManager.isDeviceLocked && !keyguardManager.isKeyguardLocked) {
             // Keyguard was already down (biometric may have dismissed it) — proceed directly.
             completeAndFinish(reason = "auth_succeeded_already_unlocked") {
                 dispatchLaunchAfterUnlock(request)
@@ -507,11 +505,8 @@ class UnlockBridgeActivity : FragmentActivity() {
         runCatching {
             keyguardManager.requestDismissKeyguard(this, dismissCallback)
         }.onFailure { error ->
-            Log.w(LOG_TAG, "requestDismissKeyguard threw requestId=${request.requestId}: ${error.message}")
-            completeAndFinish(reason = "keyguard_dismiss_threw") {
-                // Best-effort: still try the launch — worst case it no-ops and the user retries.
-                dispatchLaunchAfterUnlock(request)
-            }
+            Log.w(LOG_TAG, "requestDismissKeyguard threw; failing closed requestId=${request.requestId}: ${error.message}")
+            completeAndFinish(reason = "keyguard_dismiss_threw")
         }
     }
 
@@ -554,13 +549,15 @@ class UnlockBridgeActivity : FragmentActivity() {
             return
         }
 
+        // Capture pending-intent presence before action() removes it during dispatch.
+        val hadPendingIntent = unlockRequest?.requestId?.let { pendingIntentPayloads.containsKey(it) } == true
         action()
         Log.d(LOG_TAG, "Unlock flow completed reason=$reason requestId=${unlockRequest?.requestId}")
 
         // For unlock-only flows, release the overlay suppression before tearing down the bridge
         // task so the cover launcher overlay reclaims Display 1 immediately rather than exposing
         // any stale activity underneath.
-        if (unlockRequest?.packageName == null && pendingIntentPayloads[unlockRequest?.requestId] == null) {
+        if (unlockRequest?.packageName == null && !hadPendingIntent) {
             releaseUnlockPromptIfNeeded()
         }
         unlockRequest?.requestId?.let { pendingIntentPayloads.remove(it) }

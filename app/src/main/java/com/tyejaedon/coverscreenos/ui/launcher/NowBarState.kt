@@ -78,7 +78,9 @@ internal fun buildNowBarActivities(
     notifications: List<CoverNotificationModel>,
     batteryStatus: BatteryStatusSnapshot?,
     calendarEvent: NowBriefCalendarEvent?,
-    nowEpochMs: Long = System.currentTimeMillis()
+    nowEpochMs: Long = System.currentTimeMillis(),
+    isDeviceLocked: Boolean = false,
+    redactSensitiveOnLockscreen: Boolean = true
 ): List<NowBarActivity> {
     val activities = mutableListOf<NowBarActivity>()
 
@@ -91,20 +93,39 @@ internal fun buildNowBarActivities(
             return@forEach
         }
 
-        val activity = classifyNotificationAsNowBarActivity(model, pkg)
+        if (isDeviceLocked && model.visibility == android.app.Notification.VISIBILITY_SECRET) {
+            return@forEach
+        }
+
+        val effectiveModel = if (
+            isDeviceLocked &&
+            redactSensitiveOnLockscreen &&
+            !model.isMediaNotification &&
+            model.visibility == android.app.Notification.VISIBILITY_PRIVATE
+        ) {
+            model.copy(
+                title = "Live activity",
+                previewText = model.publicPreviewText.ifBlank { "Unlock to view details" }
+            )
+        } else {
+            model
+        }
+
+        val activity = classifyNotificationAsNowBarActivity(effectiveModel, pkg)
         if (activity != null) {
             activities += activity
         }
     }
 
     if (calendarEvent != null && calendarEvent.endTimeMs > nowEpochMs) {
+        val redacted = isDeviceLocked && redactSensitiveOnLockscreen
         activities += NowBarActivity(
             id = "calendar:${calendarEvent.eventId}:${calendarEvent.startTimeMs}",
             type = NowBarActivityType.CALENDAR_BRIEF,
             priority = NowBarActivityType.CALENDAR_BRIEF.basePriority,
             postTimeMs = calendarEvent.startTimeMs,
-            title = calendarEvent.title,
-            subtitle = calendarEvent.location.orEmpty(),
+            title = if (redacted) "Upcoming event" else calendarEvent.title,
+            subtitle = if (redacted) "Unlock to view details" else calendarEvent.location.orEmpty(),
             packageName = null,
             accentColor = CALENDAR_ACCENT,
             calendarEvent = calendarEvent

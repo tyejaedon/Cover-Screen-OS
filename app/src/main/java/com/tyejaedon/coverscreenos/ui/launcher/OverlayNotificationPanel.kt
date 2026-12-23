@@ -985,7 +985,7 @@ private fun NotificationGroupRow(
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Text(
-                            text = notification.title,
+                            text = if (isContentRedacted) "Notification" else notification.title,
                             style = CoverOneUIType.tileTitle.copy(
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold

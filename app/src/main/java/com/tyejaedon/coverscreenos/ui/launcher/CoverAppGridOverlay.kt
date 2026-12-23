@@ -558,11 +558,19 @@ private fun InteractiveSection(
     var isNotificationCardSwipeActive by remember { mutableStateOf(false) }
     // Live activity aggregation for the One UI 7 Now Bar (lockscreen pill + unlocked status mini-pill).
     val upcomingCalendarEvent = com.tyejaedon.coverscreenos.notifications.rememberUpcomingCalendarEvent()
-    val nowBarActivities = remember(notifications, batteryStatus, upcomingCalendarEvent) {
+    val nowBarActivities = remember(
+        notifications,
+        batteryStatus,
+        upcomingCalendarEvent,
+        isDeviceLocked,
+        redactNotificationsOnLockscreen
+    ) {
         buildNowBarActivities(
             notifications = notifications,
             batteryStatus = batteryStatus,
-            calendarEvent = upcomingCalendarEvent
+            calendarEvent = upcomingCalendarEvent,
+            isDeviceLocked = isDeviceLocked,
+            redactSensitiveOnLockscreen = redactNotificationsOnLockscreen
         )
     }
     var expandedNowBarActivityId by remember { mutableStateOf<String?>(null) }

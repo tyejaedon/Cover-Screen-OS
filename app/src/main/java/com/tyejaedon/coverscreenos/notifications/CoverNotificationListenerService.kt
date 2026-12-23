@@ -232,6 +232,10 @@ class CoverNotificationListenerService : NotificationListenerService() {
         /** Dismisses a single notification by its [StatusBarNotification.getKey] via the OS listener. */
         fun dismissNotificationFromOverlay(notificationKey: String): Boolean {
             val service = activeService ?: return false
+            if (isDeviceLocked(service)) {
+                Log.d(NOTIFICATION_LOG_TAG, "Blocked dismiss while locked key=$notificationKey")
+                return false
+            }
             return runCatching {
                 service.cancelNotification(notificationKey)
                 true
@@ -244,6 +248,10 @@ class CoverNotificationListenerService : NotificationListenerService() {
         /** Clears all dismissible notifications via [NotificationListenerService.cancelAllNotifications]. */
         fun clearAllNotificationsFromOverlay(): Boolean {
             val service = activeService ?: return false
+            if (isDeviceLocked(service)) {
+                Log.d(NOTIFICATION_LOG_TAG, "Blocked clear all while locked")
+                return false
+            }
             return runCatching {
                 service.cancelAllNotifications()
                 true
@@ -262,6 +270,10 @@ class CoverNotificationListenerService : NotificationListenerService() {
             durationMs: Long = DEFAULT_SNOOZE_DURATION_MS
         ): Boolean {
             val service = activeService ?: return false
+            if (isDeviceLocked(service)) {
+                Log.d(NOTIFICATION_LOG_TAG, "Blocked snooze while locked key=$notificationKey")
+                return false
+            }
             val clampedDuration = durationMs.coerceIn(60_000L, 24L * 60L * 60L * 1000L)
             return runCatching {
                 service.snoozeNotification(notificationKey, clampedDuration)
@@ -386,8 +398,12 @@ class CoverNotificationListenerService : NotificationListenerService() {
             )
         }
 
-        /** Hides the cover overlay and launches [packageName] directly on the current display. */
+        /** Hides the cover overlay and launches [packageName] directly on the current display when unlocked. */
         fun launchNotificationSourceApp(context: Context, packageName: String): Boolean {
+            if (isDeviceLocked(context)) {
+                Log.d(NOTIFICATION_LOG_TAG, "Blocked source app launch while locked package=$packageName")
+                return false
+            }
             val targetDisplayId = runCatching { context.display.displayId }.getOrNull()
                 ?: com.tyejaedon.coverscreenos.helpers.CoverDisplayHelper(context).getCoverDisplayId()
 
@@ -457,6 +473,10 @@ class CoverNotificationListenerService : NotificationListenerService() {
         ): Boolean {
             val service = activeService ?: return false
             if (action is CoverMediaTransportAction.NotificationAction) {
+                if (isDeviceLocked(service)) {
+                    Log.d(NOTIFICATION_LOG_TAG, "Blocked media notification action while locked key=$notificationKey")
+                    return false
+                }
                 return sendNotificationActionIntent(service, notificationKey, action.index)
             }
 
@@ -499,9 +519,8 @@ class CoverNotificationListenerService : NotificationListenerService() {
         private fun isDeviceLocked(context: Context): Boolean {
             if (LockStatusReceiver.currentLockStatus(context)) return true
             val keyguardManager = context.getSystemService(KeyguardManager::class.java)
-            return keyguardManager?.isDeviceLocked
-                ?: keyguardManager?.isKeyguardLocked
-                ?: true
+                ?: return true
+            return keyguardManager.isDeviceLocked || keyguardManager.isKeyguardLocked
         }
     }
 
