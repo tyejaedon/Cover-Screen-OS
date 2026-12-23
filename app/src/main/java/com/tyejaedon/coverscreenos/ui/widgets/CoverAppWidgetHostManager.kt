@@ -153,7 +153,8 @@ class CoverAppWidgetHostManager(
     fun startConfigureActivityForResult(
         activity: Activity,
         appWidgetId: Int,
-        requestCode: Int
+        requestCode: Int,
+        options: android.os.Bundle? = null
     ): Boolean {
         return try {
             // AppWidgetHost manages an internal IntentSender launch, so ActivityResultContracts cannot wrap it directly.
@@ -162,7 +163,7 @@ class CoverAppWidgetHostManager(
                 appWidgetId,
                 0,
                 requestCode,
-                null
+                options
             )
             true
         } catch (t: Throwable) {

@@ -31,10 +31,8 @@ object AppPermissionHelper {
     // public constant on android.provider.Settings.Secure across all SDK levels.
     private const val ENABLED_NOTIFICATION_LISTENERS_KEY = "enabled_notification_listeners"
 
-    // Shared runtime permission list for photo/wallpaper pickers so requests and checks stay in sync.
-    private val galleryMediaPermissions = arrayOf(
-        Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
-    )
+    // SAF OpenDocument wallpaper imports require no storage permission on Android 14+ (API 34+).
+    private val galleryMediaPermissions = emptyArray<String>()
 
     /**
      * Returns true when the app holds [Manifest.permission.POST_NOTIFICATIONS] (required on
@@ -52,7 +50,7 @@ object AppPermissionHelper {
         return galleryMediaPermissions
     }
 
-    /** Returns true when all permissions in [galleryMediaPermissionsToRequest] are granted. */
+    /** Returns true when gallery/photo selection is available (always true on API 34+ via SAF). */
     fun hasGalleryMediaPermissions(context: Context): Boolean {
         return galleryMediaPermissionsToRequest().all { permission ->
             ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
@@ -90,18 +88,16 @@ object AppPermissionHelper {
 
     /**
      * Returns true when [CoverNotificationListenerService] appears in the colon-delimited
-     * `enabled_notification_listeners` [Settings.Secure] entry.
+     * `enabled_notification_listeners` [Settings.Secure] entry (matching both full and short forms).
      */
     fun isNotificationListenerEnabled(context: Context): Boolean {
-        // Colon-separated list of flattened component names granted notification access in Android settings.
         val enabledListeners = Settings.Secure.getString(
             context.contentResolver,
             ENABLED_NOTIFICATION_LISTENERS_KEY
         ) ?: return false
 
-        // Exact "package/service" string identifying our NotificationListenerService.
-        val targetListener = ComponentName(context, CoverNotificationListenerService::class.java).flattenToString()
-        return enabledListeners.split(':').any { it.equals(targetListener, ignoreCase = true) }
+        val target = ComponentName(context, CoverNotificationListenerService::class.java)
+        return matchesFlattenedComponent(enabledListeners, target)
     }
 
     /**
@@ -113,7 +109,6 @@ object AppPermissionHelper {
         context: Context,
         serviceClass: Class<out AccessibilityService>
     ): Boolean {
-        // Master toggle must be 1; Android can retain service entries even when accessibility is off.
         val accessibilityEnabled = Settings.Secure.getInt(
             context.contentResolver,
             Settings.Secure.ACCESSIBILITY_ENABLED,
@@ -121,15 +116,26 @@ object AppPermissionHelper {
         ) == 1
         if (!accessibilityEnabled) return false
 
-        // Colon-separated list of enabled accessibility service components stored by Android.
         val enabledServices = Settings.Secure.getString(
             context.contentResolver,
             Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
         ) ?: return false
 
-        // Flattened "package/class" identifier for the accessibility service being checked.
-        val targetService = ComponentName(context, serviceClass).flattenToString()
-        return enabledServices.split(':').any { it.equals(targetService, ignoreCase = true) }
+        val target = ComponentName(context, serviceClass)
+        return matchesFlattenedComponent(enabledServices, target)
+    }
+
+    private fun matchesFlattenedComponent(colonList: String, target: ComponentName): Boolean {
+        val full = target.flattenToString()
+        val short = target.flattenToShortString()
+        return colonList.split(':').any { rawEntry ->
+            val entry = rawEntry.trim()
+            if (entry.isEmpty()) return@any false
+            val parsed = ComponentName.unflattenFromString(entry)
+            parsed == target ||
+                entry.equals(full, ignoreCase = true) ||
+                entry.equals(short, ignoreCase = true)
+        }
     }
 
     /** Builds an [Intent] to open the system Accessibility settings screen. */

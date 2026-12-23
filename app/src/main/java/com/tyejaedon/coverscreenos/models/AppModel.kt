@@ -28,5 +28,9 @@ data class AppModel(
     val componentName: ComponentName? = null,
     // True when residing in a secondary user profile (Work Profile, Private Space, Dual Messenger).
     val isWorkProfile: Boolean = false
-)
+) {
+    /** Unique key across user profiles and multi-activity packages for Compose lazy lists. */
+    val stableKey: String
+        get() = "$userId|$packageName|${componentName?.flattenToShortString().orEmpty()}"
+}
 
