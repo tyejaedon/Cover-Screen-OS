@@ -123,12 +123,19 @@ object CoverKeyboardNlpManager {
     // Cached SharedPreferences handle for reading/writing learned and suppressed words without needing a Context.
     private var sharedPreferences: SharedPreferences? = null
 
+    @Volatile
+    private var isIncognito: Boolean = false
+
+    fun setIncognitoMode(enabled: Boolean) {
+        isIncognito = enabled
+    }
+
     /**
      * Validates `READ_CONTACTS` permission and user consent (`include_contact_names`) before
      * indexing contact names into the NLP dictionary.
      */
     fun refreshContactWords(context: Context, includeContactNames: Boolean? = null) {
-        val appContext = context.applicationContext
+        val appContext = context.applicationContext ?: context
         cachedAppContext = appContext
         val preferences = context.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
         sharedPreferences = preferences
@@ -143,7 +150,7 @@ object CoverKeyboardNlpManager {
         // Re-check both preference and runtime permission dynamically at suggestion query time.
         contactsAllowedProvider = {
             preferences.getBoolean(KEY_INCLUDE_CONTACTS, false) &&
-                context.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+                appContext.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
         }
         synchronized(learnedWords) {
             contactOnlyWords.clear()
@@ -540,6 +547,7 @@ object CoverKeyboardNlpManager {
      * Learns a user word and persists it to `keyboard_words` SharedPreferences.
      */
     fun learnWord(word: String, context: Context? = null) {
+        if (isIncognito) return
         context?.applicationContext?.let { cachedAppContext = it }
         val normalized = word.lowercase(Locale.ROOT).trim()
         if (normalized.isEmpty() || normalized.any { it !in 'a'..'z' }) return

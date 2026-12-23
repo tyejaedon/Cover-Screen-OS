@@ -335,6 +335,10 @@ class CoverT9InputMethodService : InputMethodService() {
         super.onStartInput(attribute, restarting)
         activeEditorInfo = attribute
         fieldProfile = EditorFieldProfile.from(attribute)
+        val noPersonalized = ((attribute?.imeOptions ?: 0) and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0
+        com.tyejaedon.coverscreenos.keyboard.nlp.CoverKeyboardNlpManager.setIncognitoMode(
+            noPersonalized || fieldProfile.isSensitive
+        )
         uiState = CoverImeUiState(
             layout = CoverImePreferences.defaultLayout(this, attribute),
             isNumeric = fieldProfile.isNumeric,
@@ -346,6 +350,7 @@ class CoverT9InputMethodService : InputMethodService() {
     /** Resets editor-scoped state when focus leaves the target input field. */
     override fun onFinishInput() {
         super.onFinishInput()
+        com.tyejaedon.coverscreenos.keyboard.nlp.CoverKeyboardNlpManager.setIncognitoMode(false)
         activeEditorInfo = null
         fieldProfile = EditorFieldProfile(isNumeric = false, isSensitive = false)
         uiState = CoverImeUiState()
