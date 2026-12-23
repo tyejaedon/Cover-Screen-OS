@@ -603,7 +603,7 @@ class CoverAccessibilityService : AccessibilityService() {
         val attached = surface.attach(display) {
             val overlayScope = rememberCoroutineScope()
             val isDeviceLocked by host.deviceLockState
-                .collectAsStateWithLifecycle(initialValue = false)
+                .collectAsStateWithLifecycle(initialValue = true)
             val launcherSettings by host.settings
                 .collectAsStateWithLifecycle(initialValue = LauncherSettings())
             val recentAppPackages by host.recentAppPackages
