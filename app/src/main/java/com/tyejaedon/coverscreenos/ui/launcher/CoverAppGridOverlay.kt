@@ -453,7 +453,6 @@ fun CoverAppGridOverlay(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
-                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                     )
                 }
             }
@@ -855,7 +854,9 @@ private fun InteractiveSection(
                 .fillMaxSize()
                 .padding(
                     start = displayPolishSpec.cutoutStartPadding,
-                    end = displayPolishSpec.cutoutEndPadding
+                    top = displayPolishSpec.cutoutTopPadding,
+                    end = displayPolishSpec.cutoutEndPadding,
+                    bottom = displayPolishSpec.cutoutBottomPadding
                 ),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {

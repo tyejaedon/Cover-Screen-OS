@@ -123,7 +123,7 @@ internal fun AppGridPageTile(
             columns = GridCells.Fixed(columns),
             modifier = modifier,
             contentPadding = contentPadding,
-            userScrollEnabled = false,
+            userScrollEnabled = true,
             horizontalArrangement = Arrangement.spacedBy(GRID_TILE_GAP),
             verticalArrangement = Arrangement.spacedBy(GRID_TILE_GAP)
         ) {
@@ -154,7 +154,7 @@ internal fun AppGridPageTile(
         columns = GridCells.Fixed(columns),
         modifier = modifier,
         contentPadding = contentPadding,
-        userScrollEnabled = false,
+        userScrollEnabled = true,
         horizontalArrangement = Arrangement.spacedBy(GRID_TILE_GAP),
         verticalArrangement = Arrangement.spacedBy(GRID_TILE_GAP)
     ) {

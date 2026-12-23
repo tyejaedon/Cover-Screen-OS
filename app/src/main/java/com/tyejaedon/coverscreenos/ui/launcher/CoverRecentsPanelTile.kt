@@ -402,8 +402,10 @@ private fun RecentTaskCard(
                             if (verticalLocked) {
                                 val vy = velocityTracker.calculateVelocity().y
                                 val currentY = dragOffsetY.value
-                                val shouldDismiss = currentY <= -dismissThresholdPx ||
-                                    (currentY <= -minFlickPx && vy <= -flingVelocityPx)
+                                val shouldDismiss = !isLocked && (
+                                    currentY <= -dismissThresholdPx ||
+                                        (currentY <= -minFlickPx && vy <= -flingVelocityPx)
+                                    )
                                 val shouldOpen = currentY >= pullOpenThresholdPx
                                 crossedDismissDetent = false
                                 when {

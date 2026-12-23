@@ -927,7 +927,7 @@ class CoverAccessibilityService : AccessibilityService() {
 
     /** Mounts a slim bottom navigation gesture strip on non-default cover displays while suppressed. */
     private fun attachGestureBarIfNeeded() {
-        val coverDisplayId = launcherSurface?.activeDisplayId()
+        val coverDisplayId = effectiveCoverDisplayId()
             ?.takeIf { it != Display.DEFAULT_DISPLAY }
             ?: return
         val existingBar = gestureBarSurface
@@ -945,8 +945,16 @@ class CoverAccessibilityService : AccessibilityService() {
             ?.takeIf { it.isValid }
             ?: return
         val displayDensity = createDisplayContext(coverDisplay).resources.displayMetrics.density
-        // Allocate max height bucket (42dp) so live user preset adjustments fit without window recreation.
-        val barWindowHeightPx = (42f * displayDensity).toInt().coerceAtLeast(1)
+        val activeHeightDp = runCatching {
+            host?.settings?.let { flow ->
+                kotlinx.coroutines.runBlocking {
+                    kotlinx.coroutines.withTimeoutOrNull(50L) {
+                        kotlinx.coroutines.flow.firstOrNull(flow)
+                    }
+                }
+            }?.bottomBarHeightPreset?.heightDp?.toFloat()
+        }.getOrNull() ?: 32f
+        val barWindowHeightPx = (activeHeightDp * displayDensity).toInt().coerceAtLeast(1)
         val config = com.tyejaedon.coverscreenos.overlay.surface.CoverSurfaceWindowConfig(
             width = WindowManager.LayoutParams.MATCH_PARENT,
             height = barWindowHeightPx,
