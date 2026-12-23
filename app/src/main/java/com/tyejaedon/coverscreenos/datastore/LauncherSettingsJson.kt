@@ -53,6 +53,8 @@ internal object LauncherSettingsJson {
         put("keyboardOneHandedAnchor", settings.keyboardOneHandedAnchor.name)
         put("widgetIds", JSONArray(settings.widgetIds))
         put("preferredLaunchTransport", settings.preferredLaunchTransport.name)
+        put("appFolders", org.json.JSONArray(LauncherSettingsStore.encodeCoverAppFolders(settings.appFolders)))
+        put("hiddenPackages", org.json.JSONArray(LauncherSettingsStore.encodeHiddenPackages(settings.hiddenPackages)))
         put(
             "perAppCoverProfiles",
             JSONObject().apply {
@@ -227,6 +229,16 @@ internal object LauncherSettingsJson {
                 PreferredLaunchTransport.AUTO
             },
             perAppCoverProfiles = decodedProfiles,
+            appFolders = if (json.has("appFolders")) {
+                LauncherSettingsStore.decodeCoverAppFolders(json.getJSONArray("appFolders").toString())
+            } else {
+                emptyList()
+            },
+            hiddenPackages = if (json.has("hiddenPackages")) {
+                LauncherSettingsStore.decodeHiddenPackages(json.getJSONArray("hiddenPackages").toString())
+            } else {
+                emptySet()
+            },
             dynamicColorEnabled = if (json.has("dynamicColorEnabled")) json.getBoolean("dynamicColorEnabled") else false,
             clockStyle = if (json.has("clockStyle")) enumValue(json.getString("clockStyle")) else CoverClockStyle.COMPACT_LEFT,
             clockFormat = if (json.has("clockFormat")) enumValue(json.getString("clockFormat")) else CoverClockFormat.SYSTEM,

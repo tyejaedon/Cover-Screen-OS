@@ -290,8 +290,15 @@ fun CoverAppGridOverlay(
     // Remembered live battery percentage and charging status from sticky/broadcast updates.
     val batteryStatus = rememberBatteryStatus()
 
-    // Current scanned app list and live active notifications streamed from NotificationListenerService.
-    val apps = appsState.value
+    // Current scanned app list (excluding hidden packages while locked) and live active notifications.
+    val hiddenPackages = settings.hiddenPackages
+    val apps = remember(appsState.value, hiddenPackages, isDeviceLocked) {
+        if (hiddenPackages.isEmpty()) {
+            appsState.value
+        } else {
+            appsState.value.filterNot { it.packageName in hiddenPackages }
+        }
+    }
     val notifications by CoverNotificationListenerService.activeNotificationsFlow().collectAsStateWithLifecycle()
     // Active search filter shared across the search overlay (T9/IME/voice) and app grid pagination.
     var searchQuery by remember { mutableStateOf("") }

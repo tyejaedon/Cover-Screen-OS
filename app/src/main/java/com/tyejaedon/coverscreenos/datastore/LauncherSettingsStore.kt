@@ -246,6 +246,13 @@ data class CoverAppProfile(
 	val accessibilityStepAside: Boolean = false
 )
 
+/** Lightweight user-defined folder grouping apps on the cover grid. */
+data class CoverAppFolder(
+	val id: String,
+	val title: String,
+	val packages: List<String> = emptyList()
+)
+
 /** Minimum/maximum extra key-height (on top of the auto-computed base height) a user can
  * drag-resize the keyboard to, in dp. The auto-computed `[44, 64]` range becomes the
  * floor; `MAX_EXTRA_KEY_HEIGHT_DP` on top of a 64dp base reaches the 88dp ceiling. */
@@ -330,6 +337,8 @@ private object LauncherPreferencesKeys {
 	val bottomBarSwipeLeftAction = stringPreferencesKey("bottom_bar_swipe_left_action")
 	val bottomBarSwipeRightAction = stringPreferencesKey("bottom_bar_swipe_right_action")
 	val systemHapticsEnabled = booleanPreferencesKey("system_haptics_enabled")
+	val appFolders = stringPreferencesKey("cover_app_folders")
+	val hiddenPackages = stringPreferencesKey("cover_hidden_packages")
 	// Individual DataStore keys (`dock_slot_0`..`dock_slot_3`) storing pinned dock package names.
 	val dockSlots: List<Preferences.Key<String>> = List(COVER_DOCK_SLOT_COUNT) { slot ->
 		stringPreferencesKey("dock_slot_$slot")
@@ -406,7 +415,10 @@ data class LauncherSettings(
 	val bottomBarSwipeLeftAction: BottomBarSwipeAction = BottomBarSwipeAction.BACK,
 	val bottomBarSwipeRightAction: BottomBarSwipeAction = BottomBarSwipeAction.RECENTS,
 	// Crisp One UI hardware haptic feedback across cover gestures, sliders, notifications, and recents.
-	val systemHapticsEnabled: Boolean = true
+	val systemHapticsEnabled: Boolean = true,
+	// User-defined cover app folders and biometric-locked hidden package names.
+	val appFolders: List<CoverAppFolder> = emptyList(),
+	val hiddenPackages: Set<String> = emptySet()
 ) {
 	/** Resolves the effective [CoverAppKeyboardStrategy] for [packageName], falling back to [defaultCoverAppKeyboardStrategy]. */
 	fun resolveCoverAppKeyboardStrategy(packageName: String): CoverAppKeyboardStrategy =
@@ -690,7 +702,9 @@ class LauncherSettingsStore(
 						preferences[LauncherPreferencesKeys.bottomBarSwipeRightAction],
 						fallback = BottomBarSwipeAction.RECENTS
 					),
-					systemHapticsEnabled = preferences[LauncherPreferencesKeys.systemHapticsEnabled] ?: true
+					systemHapticsEnabled = preferences[LauncherPreferencesKeys.systemHapticsEnabled] ?: true,
+					appFolders = decodeCoverAppFolders(preferences[LauncherPreferencesKeys.appFolders]),
+					hiddenPackages = decodeHiddenPackages(preferences[LauncherPreferencesKeys.hiddenPackages])
 				)
 		}.getOrElse { error ->
 			Log.w(SETTINGS_STORE_LOG_TAG, "Failed to map settings. Falling back to defaults.", error)
@@ -727,6 +741,88 @@ class LauncherSettingsStore(
 				preferences[LauncherPreferencesKeys.perAppCoverProfiles] =
 					encodePerAppCoverProfiles(current)
 			}
+		}
+	}
+
+	/** Persists user-configured cover app folders. */
+	suspend fun setAppFolders(folders: List<CoverAppFolder>) {
+		withContext(ioDispatcher) {
+			appContext.coverLauncherSettingsDataStore.edit { preferences ->
+				preferences[LauncherPreferencesKeys.appFolders] = encodeCoverAppFolders(folders)
+			}
+		}
+	}
+
+	/** Persists hidden package names excluded from the cover grid/search while locked. */
+	suspend fun setHiddenPackages(packages: Set<String>) {
+		withContext(ioDispatcher) {
+			appContext.coverLauncherSettingsDataStore.edit { preferences ->
+				preferences[LauncherPreferencesKeys.hiddenPackages] = encodeHiddenPackages(packages)
+			}
+		}
+	}
+
+	internal companion object FoldersCodec {
+		fun encodeCoverAppFolders(folders: List<CoverAppFolder>): String {
+			val arr = org.json.JSONArray()
+			folders.forEach { folder ->
+				val cleanId = folder.id.trim()
+				val cleanTitle = folder.title.trim()
+				if (cleanId.isNotEmpty() && cleanTitle.isNotEmpty()) {
+					val pkgArr = org.json.JSONArray()
+					folder.packages.map { it.trim() }.filter { it.isNotEmpty() }.distinct().forEach { pkgArr.put(it) }
+					arr.put(
+						JSONObject().apply {
+							put("id", cleanId)
+							put("title", cleanTitle)
+							put("packages", pkgArr)
+						}
+					)
+				}
+			}
+			return arr.toString()
+		}
+
+		fun decodeCoverAppFolders(raw: String?): List<CoverAppFolder> {
+			if (raw.isNullOrBlank()) return emptyList()
+			return runCatching {
+				val arr = org.json.JSONArray(raw)
+				buildList {
+					for (i in 0 until arr.length()) {
+						val obj = arr.optJSONObject(i) ?: continue
+						val id = obj.optString("id", "").trim()
+						val title = obj.optString("title", "").trim()
+						if (id.isEmpty() || title.isEmpty()) continue
+						val pkgArr = obj.optJSONArray("packages")
+						val pkgs = buildList {
+							if (pkgArr != null) {
+								for (j in 0 until pkgArr.length()) {
+									pkgArr.optString(j, "").trim().takeIf { it.isNotEmpty() }?.let { add(it) }
+								}
+							}
+						}
+						add(CoverAppFolder(id = id, title = title, packages = pkgs))
+					}
+				}
+			}.getOrDefault(emptyList())
+		}
+
+		fun encodeHiddenPackages(packages: Set<String>): String {
+			val arr = org.json.JSONArray()
+			packages.map { it.trim() }.filter { it.isNotEmpty() }.sorted().forEach { arr.put(it) }
+			return arr.toString()
+		}
+
+		fun decodeHiddenPackages(raw: String?): Set<String> {
+			if (raw.isNullOrBlank()) return emptySet()
+			return runCatching {
+				val arr = org.json.JSONArray(raw)
+				buildSet {
+					for (i in 0 until arr.length()) {
+						arr.optString(i, "").trim().takeIf { it.isNotEmpty() }?.let { add(it) }
+					}
+				}
+			}.getOrDefault(emptySet())
 		}
 	}
 
