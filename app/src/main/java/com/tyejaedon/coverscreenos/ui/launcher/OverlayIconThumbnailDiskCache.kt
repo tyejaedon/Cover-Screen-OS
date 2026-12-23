@@ -85,13 +85,23 @@ internal object OverlayIconThumbnailDiskCache {
                 cacheDir.mkdirs()
             }
 
-            // Rasterized 128x128 bitmap written losslessly so future reads skip adaptive-icon rendering.
+            // Rasterized 128x128 bitmap written losslessly via temp file + atomic rename.
             val bitmap = drawable.toSquareBitmap(ICON_THUMBNAIL_EDGE_PX)
-            FileOutputStream(cacheFile).use { output ->
-                bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
-                output.flush()
+            val tempFile = File.createTempFile(cacheFile.name, ".tmp", cacheDir)
+            try {
+                FileOutputStream(tempFile).use { output ->
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
+                    output.flush()
+                }
+                if (!tempFile.renameTo(cacheFile)) {
+                    tempFile.delete()
+                } else {
+                    cacheFile.setLastModified(System.currentTimeMillis())
+                }
+            } catch (e: Throwable) {
+                tempFile.delete()
+                throw e
             }
-            cacheFile.setLastModified(System.currentTimeMillis())
             trimToBudget(cacheDir)
         }.onFailure { error ->
             Log.w(
@@ -174,7 +184,7 @@ internal object OverlayIconThumbnailDiskCache {
         val top = (edgePx - drawHeight) / 2
 
         // Temporarily mutate bounds to center-fit on the target canvas, then restore original bounds.
-        val previousBounds = bounds
+        val previousBounds = android.graphics.Rect(bounds)
         setBounds(left, top, left + drawWidth, top + drawHeight)
         draw(canvas)
         setBounds(previousBounds.left, previousBounds.top, previousBounds.right, previousBounds.bottom)

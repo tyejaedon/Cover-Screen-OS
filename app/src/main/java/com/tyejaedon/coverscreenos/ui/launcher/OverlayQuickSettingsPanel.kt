@@ -142,27 +142,52 @@ internal fun QuickSettingsPanelTile(
     val torchCameraId = remember { QuickSettingsController.resolveTorchCameraId(context) }
 
     // The overlay stays alive (just hidden) while a system Settings fallback screen is on
-    // top, so re-read live state whenever this composition resumes to the foreground.
+    // top, so re-read live state off the main thread whenever this composition resumes.
     fun refreshSystemState() {
-        wifiEnabled = QuickSettingsController.isWifiEnabled(context)
-        bluetoothEnabled = QuickSettingsController.isBluetoothEnabled(context)
-        soundMode = QuickSettingsController.getSoundMode(context)
-        dndEnabled = QuickSettingsController.isDoNotDisturbEnabled(context)
-        autoRotateEnabled = QuickSettingsController.isAutoRotateEnabled(context)
-        mobileDataEnabled = QuickSettingsController.isMobileDataEnabled(context)
-        airplaneModeEnabled = QuickSettingsController.isAirplaneModeEnabled(context)
-        locationEnabled = QuickSettingsController.isLocationEnabled(context)
-        powerSaverEnabled = QuickSettingsController.isPowerSaverEnabled(context)
-        hotspotEnabled = QuickSettingsController.isHotspotEnabled(context)
-        adaptiveBrightnessEnabled = QuickSettingsController.isAdaptiveBrightnessEnabled(context)
-        darkModeEnabled = QuickSettingsController.isDarkModeEnabled(context)
-        screenTimeoutMs = QuickSettingsController.getScreenTimeoutMs(context)
-        autoSyncEnabled = QuickSettingsController.isAutoSyncEnabled()
-        nfcEnabled = QuickSettingsController.isNfcEnabled(context)
-        keepAwakeEnabled = com.tyejaedon.coverscreenos.overlay.CoverAccessibilityService.isKeepScreenOnActiveService()
-        canWriteSettings = QuickSettingsController.canWriteSystemSettings(context)
-        brightnessPercent = QuickSettingsController.getBrightnessPercent(context)
-        mediaVolumePercent = QuickSettingsController.getMediaVolumePercent(context)
+        panelScope.launch {
+            val snapshot = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                object {
+                    val wifi = QuickSettingsController.isWifiEnabled(context)
+                    val bluetooth = QuickSettingsController.isBluetoothEnabled(context)
+                    val sound = QuickSettingsController.getSoundMode(context)
+                    val dnd = QuickSettingsController.isDoNotDisturbEnabled(context)
+                    val autoRotate = QuickSettingsController.isAutoRotateEnabled(context)
+                    val mobileData = QuickSettingsController.isMobileDataEnabled(context)
+                    val airplane = QuickSettingsController.isAirplaneModeEnabled(context)
+                    val location = QuickSettingsController.isLocationEnabled(context)
+                    val powerSaver = QuickSettingsController.isPowerSaverEnabled(context)
+                    val hotspot = QuickSettingsController.isHotspotEnabled(context)
+                    val adaptiveBrightness = QuickSettingsController.isAdaptiveBrightnessEnabled(context)
+                    val darkMode = QuickSettingsController.isDarkModeEnabled(context)
+                    val screenTimeout = QuickSettingsController.getScreenTimeoutMs(context)
+                    val autoSync = QuickSettingsController.isAutoSyncEnabled()
+                    val nfc = QuickSettingsController.isNfcEnabled(context)
+                    val keepAwake = com.tyejaedon.coverscreenos.overlay.CoverAccessibilityService.isKeepScreenOnActiveService()
+                    val writeSettings = QuickSettingsController.canWriteSystemSettings(context)
+                    val brightness = QuickSettingsController.getBrightnessPercent(context)
+                    val mediaVolume = QuickSettingsController.getMediaVolumePercent(context)
+                }
+            }
+            wifiEnabled = snapshot.wifi
+            bluetoothEnabled = snapshot.bluetooth
+            soundMode = snapshot.sound
+            dndEnabled = snapshot.dnd
+            autoRotateEnabled = snapshot.autoRotate
+            mobileDataEnabled = snapshot.mobileData
+            airplaneModeEnabled = snapshot.airplane
+            locationEnabled = snapshot.location
+            powerSaverEnabled = snapshot.powerSaver
+            hotspotEnabled = snapshot.hotspot
+            adaptiveBrightnessEnabled = snapshot.adaptiveBrightness
+            darkModeEnabled = snapshot.darkMode
+            screenTimeoutMs = snapshot.screenTimeout
+            autoSyncEnabled = snapshot.autoSync
+            nfcEnabled = snapshot.nfc
+            keepAwakeEnabled = snapshot.keepAwake
+            canWriteSettings = snapshot.writeSettings
+            brightnessPercent = snapshot.brightness
+            mediaVolumePercent = snapshot.mediaVolume
+        }
     }
 
     // Observe Compose lifecycle ON_RESUME to resync toggles after user returns from Android Settings.

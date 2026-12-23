@@ -902,8 +902,7 @@ class LauncherSettingsStore(
 	suspend fun importSettingsJson(raw: String) {
 		val imported = LauncherSettingsJson.decode(raw)
 		val wallpaperUri = imported.wallpaperUri
-		if (wallpaperUri != null) {
-			require(wallpaperUri.isNotBlank()) { "Wallpaper URI is empty" }
+		val resolvedWallpaperUri = if (!wallpaperUri.isNullOrBlank()) {
 			val uri = wallpaperUri.toUri()
 			val readable = withContext(ioDispatcher) {
 				if (isManagedWallpaperUri(uri)) {
@@ -912,9 +911,19 @@ class LauncherSettingsStore(
 					isWallpaperUriReadableAndDecodable(uri)
 				}
 			}
-			require(readable) { "Wallpaper image is unavailable on this device" }
+			if (readable) wallpaperUri else null
+		} else {
+			null
 		}
-		setLauncherLayout(imported, restoreKeyboardModes = true)
+		setLauncherLayout(
+			imported.copy(
+				wallpaperUri = resolvedWallpaperUri,
+				widgetIds = emptyList(),
+				wallpaperDimAmount = imported.wallpaperDimAmount.takeIf { it.isFinite() } ?: 0f,
+				wallpaperBlurRadiusDp = imported.wallpaperBlurRadiusDp.takeIf { it.isFinite() } ?: 0f,
+			),
+			restoreKeyboardModes = true,
+		)
 	}
 
 	/**
@@ -1556,9 +1565,15 @@ class LauncherSettingsStore(
 				val videoTrack = extractor.getTrackFormat(videoTrackIndex)
 				val mime = videoTrack.getString(MediaFormat.KEY_MIME)
 				WallpaperMediaLimits.validateVideoCodec(mime)
-				val fps = if (videoTrack.containsKey(MediaFormat.KEY_FRAME_RATE))
-					videoTrack.getInteger(MediaFormat.KEY_FRAME_RATE) else 0
-				WallpaperMediaLimits.validateVideoFrameRate(fps)
+				val fps = if (videoTrack.containsKey(MediaFormat.KEY_FRAME_RATE)) {
+					runCatching { videoTrack.getFloat(MediaFormat.KEY_FRAME_RATE).toInt() }
+						.getOrElse { runCatching { videoTrack.getInteger(MediaFormat.KEY_FRAME_RATE) }.getOrDefault(0) }
+				} else {
+					0
+				}
+				if (fps > 0) {
+					WallpaperMediaLimits.validateVideoFrameRate(fps)
+				}
 				extractor.selectTrack(videoTrackIndex)
 				// Walk sample timestamps (sorting to handle B-frame presentation reordering) to verify frame count & cadence.
 				val frameTimestampsUs = ArrayList<Long>(WallpaperMediaLimits.MAX_FRAME_COUNT + 1)

@@ -98,12 +98,16 @@ internal object NowBarUiTestTags {
  */
 @Composable
 private fun rememberNowBarEpochTicker(enabled: Boolean): Long {
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     var nowMs by remember(enabled) { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(enabled) {
+    LaunchedEffect(enabled, lifecycleOwner) {
         if (!enabled) return@LaunchedEffect
-        while (true) {
-            delay(1_000L)
+        androidx.lifecycle.repeatOnLifecycle(lifecycleOwner.lifecycle, androidx.lifecycle.Lifecycle.State.RESUMED) {
             nowMs = System.currentTimeMillis()
+            while (true) {
+                delay(1_000L)
+                nowMs = System.currentTimeMillis()
+            }
         }
     }
     return nowMs

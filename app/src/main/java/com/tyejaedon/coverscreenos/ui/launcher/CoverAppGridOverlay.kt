@@ -36,8 +36,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -255,21 +258,28 @@ fun CoverAppGridOverlay(
         }
     }
 
+    val lifecycleOwner = LocalLifecycleOwner.current
+
     // Periodic wall-clock and date tickers respecting the user's CoverClockFormat preference.
     val timeLabel by produceState(
         initialValue = currentCoverTime(context, clockFormat),
-        key1 = clockFormat
+        key1 = clockFormat,
+        key2 = lifecycleOwner
     ) {
-        while (true) {
-            value = currentCoverTime(context, clockFormat)
-            delay(30_000L.milliseconds)
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                value = currentCoverTime(context, clockFormat)
+                delay(30_000L.milliseconds)
+            }
         }
     }
     // Formatted short local date string refreshed every 60s beneath the lockscreen clock.
-    val dateLabel by produceState(initialValue = currentCoverDate()) {
-        while (true) {
-            value = currentCoverDate()
-            delay(60_000L.milliseconds)
+    val dateLabel by produceState(initialValue = currentCoverDate(), key1 = lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                value = currentCoverDate()
+                delay(60_000L.milliseconds)
+            }
         }
     }
     // Remembered live battery percentage and charging status from sticky/broadcast updates.
@@ -277,7 +287,7 @@ fun CoverAppGridOverlay(
 
     // Current scanned app list and live active notifications streamed from NotificationListenerService.
     val apps = appsState.value
-    val notifications by CoverNotificationListenerService.activeNotificationsFlow().collectAsState()
+    val notifications by CoverNotificationListenerService.activeNotificationsFlow().collectAsStateWithLifecycle()
     // Active search filter shared across the search overlay (T9/IME/voice) and app grid pagination.
     var searchQuery by remember { mutableStateOf("") }
     // Tracks whether the built-in Cover keyboard panel should remain expanded inside the search overlay.

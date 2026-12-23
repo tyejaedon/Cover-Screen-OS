@@ -1098,6 +1098,8 @@ class ForegroundService : Service() {
             launchTransportRouter.onScreenTurnedOffOrUnfolded()
         }
         clearPendingDisplayWork()
+        suppressionResumePollerJob?.cancel()
+        suppressionResumePollerJob = null
         com.tyejaedon.coverscreenos.overlay.input.CoverInputSessionManager.clearClipboardHistory()
         com.tyejaedon.coverscreenos.overlay.input.CoverInputAccessibilityService.restoreSoftKeyboardMode()
         // Fully detach the launcher so nothing is drawn over the doze / always-on
@@ -1406,8 +1408,16 @@ class ForegroundService : Service() {
     /** Polls [maybeResumeOverlayAfterAppLaunch] every [APP_LAUNCH_RESUME_POLL_INTERVAL_MS] while suppressed. */
     private fun startSuppressionResumePolling() {
         suppressionResumePollerJob?.cancel()
+        if (!isScreenInteractive || suppressionReason == OverlaySuppressionReason.POSTURE_UNFOLDED) {
+            suppressionResumePollerJob = null
+            return
+        }
         suppressionResumePollerJob = serviceScope.launch {
-            while (isActive && isOverlaySuppressedForAppLaunch) {
+            while (isActive &&
+                isOverlaySuppressedForAppLaunch &&
+                isScreenInteractive &&
+                suppressionReason != OverlaySuppressionReason.POSTURE_UNFOLDED
+            ) {
                 maybeResumeOverlayAfterAppLaunch(reason = "poll")
                 delay(APP_LAUNCH_RESUME_POLL_INTERVAL_MS.milliseconds)
             }
