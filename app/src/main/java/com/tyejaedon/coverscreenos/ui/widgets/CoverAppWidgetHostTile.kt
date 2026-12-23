@@ -193,69 +193,74 @@ fun CoverAppWidgetHostTile(
             ) {
                 CoverWidgetTwoColumnGrid(specs = specs) {
                     widgetIds.forEachIndexed { index, widgetId ->
-                        // Placement geometry for this widget slot.
-                        val spec = specs[index]
-                        // Owning app package looked up once per widget so taps can open that app on the cover screen.
-                        val widgetPackageName = remember(widgetId, widgetHostManager) {
-                            widgetHostManager.getAppWidgetInfo(widgetId)?.provider?.packageName
-                        }
-                        // Native Android AppWidgetHostView inflated and remembered across recompositions for this ID.
-                        val widgetView = remember(widgetId, widgetHostManager) {
-                            widgetHostManager.createWidgetView(context, widgetId)
-                        }
+                        androidx.compose.runtime.key(widgetId) {
+                            // Placement geometry for this widget slot.
+                            val spec = specs[index]
+                            // Owning app package looked up once per widget so taps can open that app on the cover screen.
+                            val widgetPackageName = remember(widgetId, widgetHostManager) {
+                                widgetHostManager.getAppWidgetInfo(widgetId)?.provider?.packageName
+                            }
+                            // Native Android AppWidgetHostView inflated and remembered across recompositions for this ID.
+                            val widgetView = remember(widgetId, widgetHostManager) {
+                                widgetHostManager.createWidgetView(context, widgetId)
+                            }
 
-                        Surface(
-                            shape = cornerShape,
-                            color = Color.White.copy(alpha = 0.08f),
-                            modifier = Modifier
-                                .clip(cornerShape)
-                                .hazeEffect(state = hazeState)
-                        ) {
-                            Box(
-                                modifier = Modifier.fillMaxSize(),
-                                contentAlignment = Alignment.Center
+                            Surface(
+                                shape = cornerShape,
+                                color = Color.White.copy(alpha = 0.08f),
+                                modifier = Modifier
+                                    .clip(cornerShape)
+                                    .hazeEffect(state = hazeState)
                             ) {
-                                if (widgetView != null) {
-                                    AndroidView(
-                                        factory = { ctx ->
-                                            FrameLayout(ctx).apply {
-                                                layoutParams = ViewGroup.LayoutParams(
-                                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                                    ViewGroup.LayoutParams.MATCH_PARENT
-                                                )
-                                                // Clip RemoteViews at the Android View layer because Compose clip alone does not clip native children cleanly on all API levels.
-                                                clipToOutline = true
-                                                outlineProvider = RoundedWidgetOutlineProvider(cornerRadiusPx)
-                                                // Detach from any previous wrapper if Compose recreates the AndroidView node.
-                                                (widgetView.parent as? ViewGroup)?.removeView(widgetView)
-                                                addView(widgetView)
-                                            }
-                                        },
-                                        update = { container ->
-                                            val provider = container.outlineProvider as? RoundedWidgetOutlineProvider
-                                            if (provider == null || provider.radiusPx != cornerRadiusPx) {
-                                                container.outlineProvider = RoundedWidgetOutlineProvider(cornerRadiusPx)
-                                                container.clipToOutline = true
-                                                container.invalidateOutline()
-                                            }
-                                            if (widgetView is AppWidgetHostView) {
-                                                // Exact rendered widget size in dp reported to the provider so it chooses an appropriate layout.
-                                                val targetSize = SizeF(
-                                                    spec.widgetWidthDp.toFloat(),
-                                                    spec.widgetHeightDp.toFloat()
-                                                )
-                                                // Deduplicate size updates via View.tag to avoid spamming AppWidgetService IPC on recomposition.
-                                                if (widgetView.tag != targetSize) {
-                                                    widgetView.tag = targetSize
-                                                    widgetView.updateAppWidgetSize(Bundle(), listOf(targetSize))
+                                Box(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (widgetView != null) {
+                                        AndroidView(
+                                            factory = { ctx ->
+                                                FrameLayout(ctx).apply {
+                                                    layoutParams = ViewGroup.LayoutParams(
+                                                        ViewGroup.LayoutParams.MATCH_PARENT,
+                                                        ViewGroup.LayoutParams.MATCH_PARENT
+                                                    )
+                                                    clipToOutline = true
+                                                    outlineProvider = RoundedWidgetOutlineProvider(cornerRadiusPx)
+                                                    (widgetView.parent as? ViewGroup)?.removeView(widgetView)
+                                                    addView(widgetView)
                                                 }
-                                            }
-                                        },
-                                        modifier = Modifier
-                                            .size(spec.widgetWidthDp.dp, spec.widgetHeightDp.dp)
-                                            .clip(cornerShape)
-                                    )
-                                } else {
+                                            },
+                                            update = { container ->
+                                                if (container.getChildAt(0) !== widgetView) {
+                                                    container.removeAllViews()
+                                                    (widgetView.parent as? ViewGroup)?.removeView(widgetView)
+                                                    container.addView(widgetView)
+                                                }
+                                                val provider = container.outlineProvider as? RoundedWidgetOutlineProvider
+                                                if (provider == null || provider.radiusPx != cornerRadiusPx) {
+                                                    container.outlineProvider = RoundedWidgetOutlineProvider(cornerRadiusPx)
+                                                    container.clipToOutline = true
+                                                    container.invalidateOutline()
+                                                }
+                                                if (widgetView is AppWidgetHostView) {
+                                                    val targetSize = SizeF(
+                                                        spec.widgetWidthDp.toFloat(),
+                                                        spec.widgetHeightDp.toFloat()
+                                                    )
+                                                    if (widgetView.tag != targetSize) {
+                                                        widgetView.tag = targetSize
+                                                        widgetView.updateAppWidgetSize(Bundle(), listOf(targetSize))
+                                                    }
+                                                }
+                                            },
+                                            onRelease = { container ->
+                                                container.removeAllViews()
+                                            },
+                                            modifier = Modifier
+                                                .size(spec.widgetWidthDp.dp, spec.widgetHeightDp.dp)
+                                                .clip(cornerShape)
+                                        )
+                                    } else {
                                     Text(
                                         text = "Widget unavailable ($widgetId)",
                                         color = Color.White.copy(alpha = 0.6f),

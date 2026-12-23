@@ -445,7 +445,7 @@ internal fun DockAppPickerDialog(
                             )
                         }
                     } else {
-                        items(filteredApps, key = { it.packageName }) { app ->
+                        items(filteredApps, key = { it.stableKey }) { app ->
                             TextButton(
                                 onClick = { onAppSelected(app) },
                                 modifier = Modifier

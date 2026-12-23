@@ -160,7 +160,7 @@ internal fun AppGridPageTile(
     ) {
         itemsIndexed(
             items = displaySlots,
-            key = { index, app -> app?.packageName ?: "placeholder_$index" }
+            key = { index, app -> app?.stableKey ?: "placeholder_$index" }
         ) { _, app ->
             if (app == null) {
                 AppGridPlaceholderTile(gridDensity = gridDensity)
@@ -490,7 +490,7 @@ internal fun AppGridTile(
     showLabel: Boolean = true
 ) {
     val hapticFeedback = LocalHapticFeedback.current
-    val iconBitmap = rememberPackageIconBitmap(app.packageName)
+    val iconBitmap = rememberPackageIconBitmap(app.packageName, app.userId)
     val (minTileHeight, boxSize, iconSize, squircleRadius) = when (gridDensity) {
         CoverGridDensity.GRID_3X3 -> listOf(86.dp, 58.dp, 54.dp, 16.dp)
         CoverGridDensity.GRID_4X3 -> listOf(76.dp, 48.dp, 44.dp, 13.dp)

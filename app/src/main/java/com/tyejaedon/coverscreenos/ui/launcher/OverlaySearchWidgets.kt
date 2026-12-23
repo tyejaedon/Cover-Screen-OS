@@ -267,7 +267,7 @@ private fun SearchWidgetTile(
                         ) {
                             items(
                                 items = filteredApps,
-                                key = { it.packageName }
+                                key = { it.stableKey }
                             ) { app ->
                                 AppGridTile(
                                     app = app,

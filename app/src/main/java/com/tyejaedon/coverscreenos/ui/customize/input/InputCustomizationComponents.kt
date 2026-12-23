@@ -446,7 +446,7 @@ private fun PerAppKeyboardStrategyDialog(
                             .heightIn(max = 300.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(filteredApps, key = { it.packageName }) { app ->
+                        items(filteredApps, key = { it.stableKey }) { app ->
                             val currentOverride = overrides[app.packageName]
                             Column(
                                 modifier = Modifier.fillMaxWidth(),

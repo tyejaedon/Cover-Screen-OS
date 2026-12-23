@@ -198,8 +198,14 @@ class CoverWidgetPickerActivity : ComponentActivity() {
         pendingProviderInfo = info
         isAwaitingExternalFlow = true
 
+        val displayBundle = runCatching {
+            display?.displayId?.takeIf { it > 0 }?.let { id ->
+                android.app.ActivityOptions.makeBasic().setLaunchDisplayId(id).toBundle()
+            }
+        }.getOrNull()
+
         if (widgetHostManager.bindAppWidgetIdIfAllowed(appWidgetId, info)) {
-            handleBoundWidget(appWidgetId, info)
+            handleBoundWidget(appWidgetId, info, displayBundle)
         } else {
             runCatching {
                 bindWidgetLauncher.launch(widgetHostManager.createBindIntent(appWidgetId, info))
@@ -214,17 +220,31 @@ class CoverWidgetPickerActivity : ComponentActivity() {
      * Step 3 of widget placement: opens the provider's [AppWidgetProviderInfo.configure] activity
      * if declared, or immediately persists the newly bound widget.
      */
-    private fun handleBoundWidget(appWidgetId: Int, info: AppWidgetProviderInfo) {
+    private fun handleBoundWidget(
+        appWidgetId: Int,
+        info: AppWidgetProviderInfo,
+        displayBundle: android.os.Bundle? = runCatching {
+            display?.displayId?.takeIf { it > 0 }?.let { id ->
+                android.app.ActivityOptions.makeBasic().setLaunchDisplayId(id).toBundle()
+            }
+        }.getOrNull()
+    ) {
+        val isConfigOptional =
+            (info.widgetFeatures and AppWidgetProviderInfo.WIDGET_FEATURE_CONFIGURATION_OPTIONAL) != 0
         if (info.configure != null) {
-            // Tracks whether Android launched the widget's optional setup screen successfully.
             val started = widgetHostManager.startConfigureActivityForResult(
                 activity = this,
                 appWidgetId = appWidgetId,
-                requestCode = REQUEST_CONFIGURE_WIDGET
+                requestCode = REQUEST_CONFIGURE_WIDGET,
+                options = displayBundle
             )
             if (!started) {
-                cleanupPendingWidget()
-                Toast.makeText(this, "Unable to configure widget", Toast.LENGTH_SHORT).show()
+                if (isConfigOptional) {
+                    finalizeAddedWidget(appWidgetId)
+                } else {
+                    cleanupPendingWidget()
+                    Toast.makeText(this, "Unable to configure widget", Toast.LENGTH_SHORT).show()
+                }
             }
         } else {
             finalizeAddedWidget(appWidgetId)

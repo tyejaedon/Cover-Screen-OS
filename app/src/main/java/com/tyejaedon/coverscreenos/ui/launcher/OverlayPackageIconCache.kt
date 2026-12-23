@@ -103,11 +103,18 @@ private fun drawableToImageBitmap(drawable: Drawable, sizePx: Int = ICON_BITMAP_
 internal suspend fun resolvePackageIconBitmap(
     context: Context,
     packageManager: PackageManager,
-    packageName: String
+    packageName: String,
+    userId: Int = 0
 ): ImageBitmap? {
-    OverlayBitmapIconCache.get(packageName)?.let { return it }
+    val cacheKey = if (userId == 0) packageName else "$userId|$packageName"
+    OverlayBitmapIconCache.get(cacheKey)?.let { return it }
 
     val resolved = withContext(Dispatchers.IO) {
+        if (userId != 0) {
+            resolveBadgedProfileIcon(context, packageName, userId)?.let { drawable ->
+                return@withContext drawableToImageBitmap(drawable)
+            }
+        }
         // Cache-busting key incorporating app versionCode + update timestamp so app updates reload fresh icons.
         val versionToken = resolvePackageIconVersionToken(packageManager, packageName)
         OverlayIconThumbnailDiskCache.getBitmap(
@@ -130,27 +137,48 @@ internal suspend fun resolvePackageIconBitmap(
         }.getOrNull()
     } ?: return null
 
-    OverlayBitmapIconCache.put(packageName, resolved)
+    OverlayBitmapIconCache.put(cacheKey, resolved)
     return resolved
 }
 
+private fun resolveBadgedProfileIcon(
+    context: Context,
+    packageName: String,
+    userId: Int
+): Drawable? {
+    return runCatching {
+        val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? android.content.pm.LauncherApps
+            ?: return null
+        val userManager = context.getSystemService(Context.USER_SERVICE) as? android.os.UserManager
+            ?: return null
+        val handle = userManager.userProfiles.firstOrNull { profile ->
+            val id = runCatching {
+                android.os.UserHandle::class.java.getMethod("getIdentifier").invoke(profile) as? Int
+            }.getOrNull() ?: profile.hashCode()
+            id == userId
+        } ?: return null
+        launcherApps.getActivityList(packageName, handle).firstOrNull()?.getBadgedIcon(0)
+    }.getOrNull()
+}
+
 /**
- * Composable helper that returns the [ImageBitmap] for [packageName], seeded synchronously from
- * [OverlayBitmapIconCache] to avoid empty placeholder flashes and resolved via
- * [resolvePackageIconBitmap] on cache misses.
+ * Composable helper that returns the [ImageBitmap] for [packageName] (and optional [userId]),
+ * seeded synchronously from [OverlayBitmapIconCache] to avoid empty placeholder flashes and
+ * resolved via [resolvePackageIconBitmap] on cache misses.
  */
 @Composable
-internal fun rememberPackageIconBitmap(packageName: String): ImageBitmap? {
+internal fun rememberPackageIconBitmap(packageName: String, userId: Int = 0): ImageBitmap? {
     val context = LocalContext.current
     val packageManager = remember(context) { context.packageManager }
+    val cacheKey = if (userId == 0) packageName else "$userId|$packageName"
 
     // Held Compose state: seeded immediately from RAM LRU cache, then filled off-thread if missing.
     val iconState = produceState<ImageBitmap?>(
-        initialValue = OverlayBitmapIconCache.get(packageName),
-        key1 = packageName
+        initialValue = OverlayBitmapIconCache.get(cacheKey),
+        key1 = cacheKey
     ) {
         if (value == null) {
-            val resolved = resolvePackageIconBitmap(context, packageManager, packageName)
+            val resolved = resolvePackageIconBitmap(context, packageManager, packageName, userId)
             if (resolved != null) value = resolved
         }
     }
