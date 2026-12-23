@@ -569,6 +569,7 @@ class ForegroundService : Service() {
             debugThrowOnThreadViolation = isDebuggableBuild()
         )
         appRepository = PackageManagerAppScannerRepository(this)
+        registerLauncherAppsCallback()
         launcherSettingsStore = LauncherSettingsStore(this)
         serviceScope.launch {
             launcherSettingsStore.settings.collect { snapshot ->
@@ -839,6 +840,7 @@ class ForegroundService : Service() {
             launcherOverlayHost = null
         }
         serviceScope.cancel() // Instantly terminates all polling and delays
+        unregisterLauncherAppsCallback()
         if (::launchTransportRouter.isInitialized) {
             launchTransportRouter.shutdown()
         }
@@ -846,6 +848,45 @@ class ForegroundService : Service() {
         stopForegroundIfStarted()
         publishRuntime("Service stopped")
         super.onDestroy()
+    }
+
+    private var launcherAppsService: android.content.pm.LauncherApps? = null
+    private var launcherAppsCallback: android.content.pm.LauncherApps.Callback? = null
+
+    private fun registerLauncherAppsCallback() {
+        runCatching {
+            val service = getSystemService(android.content.pm.LauncherApps::class.java) ?: return
+            val callback = object : android.content.pm.LauncherApps.Callback() {
+                override fun onPackageRemoved(packageName: String?, user: android.os.UserHandle?) {
+                    PackageManagerAppScannerRepository.invalidateCache()
+                }
+                override fun onPackageAdded(packageName: String?, user: android.os.UserHandle?) {
+                    PackageManagerAppScannerRepository.invalidateCache()
+                }
+                override fun onPackageChanged(packageName: String?, user: android.os.UserHandle?) {
+                    PackageManagerAppScannerRepository.invalidateCache()
+                }
+                override fun onPackagesAvailable(packageNames: Array<out String>?, user: android.os.UserHandle?, replacing: Boolean) {
+                    PackageManagerAppScannerRepository.invalidateCache()
+                }
+                override fun onPackagesUnavailable(packageNames: Array<out String>?, user: android.os.UserHandle?, replacing: Boolean) {
+                    PackageManagerAppScannerRepository.invalidateCache()
+                }
+            }
+            service.registerCallback(callback, android.os.Handler(android.os.Looper.getMainLooper()))
+            launcherAppsService = service
+            launcherAppsCallback = callback
+        }
+    }
+
+    private fun unregisterLauncherAppsCallback() {
+        val service = launcherAppsService
+        val callback = launcherAppsCallback
+        if (service != null && callback != null) {
+            runCatching { service.unregisterCallback(callback) }
+        }
+        launcherAppsService = null
+        launcherAppsCallback = null
     }
 
     override fun onTrimMemory(level: Int) {
