@@ -51,6 +51,14 @@ interface PrivilegedCoverCapabilities {
         return result.first == 0
     }
 
+    /** Grants `WRITE_SECURE_SETTINGS` to [packageName] for reboot-resilient MultiStar sync. */
+    suspend fun grantWriteSecureSettings(packageName: String): Boolean {
+        if (!isValidPackageName(packageName)) return false
+        val result = executeCommand("pm grant ${shellQuote(packageName)} android.permission.WRITE_SECURE_SETTINGS")
+            ?: return false
+        return result.first == 0
+    }
+
     /** Checks One UI's secondary-display freeform toggle that can turn launched apps into pop-ups. */
     suspend fun isFreeformSecondaryEnabled(): Boolean? {
         val result = executeCommand("settings get global enable_freeform_support") ?: return null

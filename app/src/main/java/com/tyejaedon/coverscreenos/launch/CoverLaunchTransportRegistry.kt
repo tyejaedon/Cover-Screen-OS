@@ -123,6 +123,10 @@ class CoverLaunchTransportRouter private constructor(context: Context) {
         return widgetGranted
     }
 
+    suspend fun grantWriteSecureSettings(): Boolean {
+        return activePrivilegedCapabilities()?.grantWriteSecureSettings(appContext.packageName) == true
+    }
+
     suspend fun isOneUiFreeformConflictDetected(): Boolean? {
         return activePrivilegedCapabilities()?.isFreeformSecondaryEnabled()
     }
