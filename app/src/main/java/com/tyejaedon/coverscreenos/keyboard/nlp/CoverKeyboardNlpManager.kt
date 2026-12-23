@@ -145,9 +145,7 @@ object CoverKeyboardNlpManager {
             preferences.getBoolean(KEY_INCLUDE_CONTACTS, false) &&
                 context.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
         }
-        var contactsMutated = false
         synchronized(learnedWords) {
-            val previousContacts = contactOnlyWords.toSet()
             contactOnlyWords.clear()
             if (shouldIncludeContacts) {
                 runCatching {
@@ -159,25 +157,17 @@ object CoverKeyboardNlpManager {
                         while (cursor.moveToNext()) {
                             cursor.getString(0).orEmpty().split(Regex("[^A-Za-z]+")).forEach { token ->
                                 val normalized = token.lowercase(Locale.ROOT)
-                                if (normalized.length > 1) {
-                                    trieDictionary.insert(normalized, 120_000L)
-                                    if (normalized !in baseCorpusWords && !defaultCorpus.containsKey(normalized)) {
-                                        contactOnlyWords.add(normalized)
-                                    }
+                                if (normalized.length > 1 &&
+                                    normalized !in baseCorpusWords &&
+                                    !defaultCorpus.containsKey(normalized)
+                                ) {
+                                    contactOnlyWords.add(normalized)
                                 }
                             }
                         }
                     }
                 }
             }
-            contactsMutated = contactOnlyWords != previousContacts
-            if (contactsMutated) {
-                hasUnmappedDynamicMutations = true
-                t9Engine = T9PredictiveEngine(trieDictionary, learnedWords.toSet(), suppressedWords.toSet())
-            }
-        }
-        if (contactsMutated && isInitialized) {
-            scheduleMmapRebuild(appContext)
         }
     }
 
@@ -340,17 +330,28 @@ object CoverKeyboardNlpManager {
         val query = prefix.trim().lowercase(Locale.ROOT)
         if (query.isEmpty() || !query.all { it in 'a'..'z' } || limit <= 0) return emptyList()
 
-        // Snapshot of user-learned words under the lock so iteration is thread-safe.
-        val learned = synchronized(learnedWords) { learnedWords.toSet() }
-        // LinkedHashSet preserves stage-priority order while deduplicating across learned, Trie, and SymSpell hits.
+        // Snapshot of user-learned words and consented in-memory contacts under the lock.
+        val (learned, contacts) = synchronized(learnedWords) {
+            val contactMatches = if (contactsAllowedProvider()) {
+                contactOnlyWords.filter { it.startsWith(query) && it !in suppressedWords }
+            } else {
+                emptyList()
+            }
+            learnedWords.toSet() to contactMatches
+        }
+        // LinkedHashSet preserves stage-priority order while deduplicating across learned, contacts, Trie, and SymSpell hits.
         val results = LinkedHashSet<String>()
 
-        // Stage 1: Prioritize personal learned words matching the typed prefix.
+        // Stage 1: Prioritize personal learned words and consented in-memory contact names.
         for (word in learned) {
             if (isWordAvailable(word) && word.startsWith(query)) {
                 results.add(word)
                 if (results.size >= limit) return results.toList()
             }
+        }
+        for (contactWord in contacts) {
+            results.add(contactWord)
+            if (results.size >= limit) return results.toList()
         }
 
         // Stage 2: Query Trie prefix completions (merging live in-memory trie when unmapped mutations exist).
