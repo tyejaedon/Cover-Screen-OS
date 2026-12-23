@@ -949,7 +949,11 @@ class CoverAccessibilityService : AccessibilityService() {
             host?.settings?.let { flow ->
                 kotlinx.coroutines.runBlocking {
                     kotlinx.coroutines.withTimeoutOrNull(50L) {
-                        kotlinx.coroutines.flow.firstOrNull(flow)
+                        kotlinx.coroutines.flow.Flow<com.tyejaedon.coverscreenos.datastore.LauncherSettings>::let {
+                            var captured: com.tyejaedon.coverscreenos.datastore.LauncherSettings? = null
+                            kotlinx.coroutines.flow.take(flow, 1).collect { captured = it }
+                            captured
+                        }
                     }
                 }
             }?.bottomBarHeightPreset?.heightDp?.toFloat()
