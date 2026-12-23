@@ -79,8 +79,11 @@ object QuickSettingsController {
      * to the system WiFi settings screen so the user can finish the toggle themselves.
      */
     fun toggleWifi(context: Context): ToggleOutcome {
-        val wifiManager = wifiManager(context) ?: return openSettingsOrFail(context, createWifiSettingsIntent())
         val targetEnabled = !isWifiEnabled(context)
+        if (tryPrivilegedShell(context, "cmd wifi set-wifi-enabled ${if (targetEnabled) "enabled" else "disabled"}")) {
+            return ToggleOutcome.Changed
+        }
+        val wifiManager = wifiManager(context) ?: return openSettingsOrFail(context, createWifiSettingsIntent())
         val applied = runCatching {
             @Suppress("DEPRECATION")
             wifiManager.setWifiEnabled(targetEnabled)
@@ -121,17 +124,20 @@ object QuickSettingsController {
     /**
      * Android 13+ requires BLUETOOTH_CONNECT to even query/enable the adapter, and
      * [BluetoothAdapter.enable]/[BluetoothAdapter.disable] are deprecated - still functional
-     * when the permission is held, but may be refused by OEM policy. We try the direct call
-     * first and fall back to system Bluetooth settings whenever it is unavailable or refused.
+     * when the permission is held, but may be refused by OEM policy. We try privileged shell,
+     * then the direct call, and fall back to system Bluetooth settings whenever unavailable.
      */
     fun toggleBluetooth(context: Context): ToggleOutcome {
+        val targetEnabled = !isBluetoothEnabled(context)
+        if (tryPrivilegedShell(context, "cmd bluetooth_manager ${if (targetEnabled) "enable" else "disable"}")) {
+            return ToggleOutcome.Changed
+        }
         if (!hasBluetoothConnectPermission(context)) {
             return openSettingsOrFail(context, createBluetoothSettingsIntent())
         }
         val adapter = bluetoothAdapter(context)
             ?: return openSettingsOrFail(context, createBluetoothSettingsIntent())
 
-        val targetEnabled = !isBluetoothEnabled(context)
         val applied = runCatching {
             @Suppress("DEPRECATION", "MissingPermission")
             if (targetEnabled) adapter.enable() else adapter.disable()
@@ -161,8 +167,12 @@ object QuickSettingsController {
     fun resolveTorchCameraId(context: Context): String? {
         val cameraManager = cameraManager(context) ?: return null
         return runCatching {
-            // Query CameraCharacteristics.FLASH_INFO_AVAILABLE without opening a camera device.
-            cameraManager.cameraIdList.firstOrNull { id ->
+            val ids = cameraManager.cameraIdList
+            ids.firstOrNull { id ->
+                val chars = cameraManager.getCameraCharacteristics(id)
+                chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true &&
+                    chars.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+            } ?: ids.firstOrNull { id ->
                 cameraManager.getCameraCharacteristics(id)
                     .get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
             }
@@ -204,32 +214,46 @@ object QuickSettingsController {
         )
     }
 
-    /** Current screen brightness as a 0f..1f fraction. */
+    /** Current cover/screen brightness as a 0f..1f fraction (prefers Samsung `sub_screen_brightness`). */
     fun getBrightnessPercent(context: Context): Float {
-        // Raw Android brightness level (0..255); falls back to 50% if unreadable.
-        val raw = runCatching {
-            Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS)
-        }.getOrDefault(MAX_BRIGHTNESS / 2)
+        val cr = context.contentResolver
+        val subRaw = if (Build.MANUFACTURER.equals("samsung", ignoreCase = true)) {
+            runCatching { Settings.System.getInt(cr, "sub_screen_brightness", -1) }.getOrDefault(-1)
+        } else {
+            -1
+        }
+        val raw = if (subRaw >= 0) {
+            subRaw
+        } else {
+            runCatching {
+                Settings.System.getInt(cr, Settings.System.SCREEN_BRIGHTNESS)
+            }.getOrDefault(MAX_BRIGHTNESS / 2)
+        }
         return (raw.toFloat() / MAX_BRIGHTNESS).coerceIn(0f, 1f)
     }
 
-    /** Requires [canWriteSystemSettings] to be true; returns false otherwise (no-op). */
+    /** Requires [canWriteSystemSettings] to be true; writes Samsung `sub_screen_brightness` when available. */
     fun setBrightnessPercent(context: Context, percent: Float): Boolean {
         if (!canWriteSystemSettings(context)) return false
 
-        // Clamped integer brightness value on Android's 0..255 scale.
         val value = (percent.coerceIn(0f, 1f) * MAX_BRIGHTNESS).roundToInt()
             .coerceIn(MIN_BRIGHTNESS, MAX_BRIGHTNESS)
 
         return runCatching {
-            // Switch to manual brightness mode first so adaptive brightness does not override
-            // the 0..255 SCREEN_BRIGHTNESS value written immediately below.
+            val cr = context.contentResolver
+            if (Build.MANUFACTURER.equals("samsung", ignoreCase = true)) {
+                val existingSub = Settings.System.getInt(cr, "sub_screen_brightness", -1)
+                if (existingSub >= 0) {
+                    Settings.System.putInt(cr, "sub_screen_brightness", value)
+                    return@runCatching true
+                }
+            }
             Settings.System.putInt(
-                context.contentResolver,
+                cr,
                 Settings.System.SCREEN_BRIGHTNESS_MODE,
                 Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
             )
-            Settings.System.putInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, value)
+            Settings.System.putInt(cr, Settings.System.SCREEN_BRIGHTNESS, value)
             true
         }.getOrElse { error ->
             Log.w(LOG_TAG, "Brightness write failed: ${error.message}")
@@ -462,8 +486,12 @@ object QuickSettingsController {
         }.getOrDefault(false)
     }
 
-    /** Opens the system Internet/Mobile Data connectivity panel or roaming settings. */
+    /** Toggles global `mobile_data` via privileged shell, falling back to Internet connectivity panel. */
     fun toggleMobileData(context: Context): ToggleOutcome {
+        val targetEnabled = !isMobileDataEnabled(context)
+        if (tryPrivilegedShell(context, "svc data ${if (targetEnabled) "enable" else "disable"}")) {
+            return ToggleOutcome.Changed
+        }
         val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
         } else {
@@ -479,8 +507,12 @@ object QuickSettingsController {
         }.getOrDefault(false)
     }
 
-    /** Opens system Airplane Mode settings (privileged permission required to mutate directly). */
+    /** Toggles Airplane Mode via privileged shell, falling back to system Airplane Mode settings. */
     fun toggleAirplaneMode(context: Context): ToggleOutcome {
+        val targetEnabled = !isAirplaneModeEnabled(context)
+        if (tryPrivilegedShell(context, "cmd connectivity airplane-mode ${if (targetEnabled) "enable" else "disable"}")) {
+            return ToggleOutcome.Changed
+        }
         return openSettingsOrFail(context, Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS))
     }
 
@@ -491,8 +523,12 @@ object QuickSettingsController {
         return runCatching { locationManager.isLocationEnabled }.getOrDefault(false)
     }
 
-    /** Opens system Location settings so the user can toggle GPS/Location safely. */
+    /** Toggles Location mode via privileged shell, falling back to system Location settings. */
     fun toggleLocation(context: Context): ToggleOutcome {
+        val targetMode = if (isLocationEnabled(context)) 0 else 3
+        if (tryPrivilegedShell(context, "settings put secure location_mode $targetMode")) {
+            return ToggleOutcome.Changed
+        }
         return openSettingsOrFail(context, Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
     }
 
@@ -508,8 +544,12 @@ object QuickSettingsController {
             .getOrDefault(false)
     }
 
-    /** Opens system NFC settings. */
+    /** Toggles NFC via privileged shell, falling back to system NFC settings. */
     fun toggleNfc(context: Context): ToggleOutcome {
+        val targetEnabled = !isNfcEnabled(context)
+        if (tryPrivilegedShell(context, "cmd nfc ${if (targetEnabled) "enable" else "disable"}")) {
+            return ToggleOutcome.Changed
+        }
         return openSettingsOrFail(context, Intent(Settings.ACTION_NFC_SETTINGS))
     }
 
@@ -520,18 +560,18 @@ object QuickSettingsController {
         return runCatching { powerManager.isPowerSaveMode }.getOrDefault(false)
     }
 
-    /** Opens system Battery Saver settings. */
+    /** Toggles Battery Saver via privileged shell, falling back to system Battery Saver settings. */
     fun togglePowerSaver(context: Context): ToggleOutcome {
+        val target = if (isPowerSaverEnabled(context)) 0 else 1
+        if (tryPrivilegedShell(context, "settings put global low_power $target")) {
+            return ToggleOutcome.Changed
+        }
         return openSettingsOrFail(context, Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS))
     }
 
-    /** Best-effort check for active Wi-Fi hotspot (`isWifiApEnabled`), returning false if unavailable. */
+    /** Best-effort check for active Wi-Fi hotspot without invoking blocked hidden APIs. */
     fun isHotspotEnabled(context: Context): Boolean {
-        val wifiManager = wifiManager(context) ?: return false
-        return runCatching {
-            val method = wifiManager.javaClass.getMethod("isWifiApEnabled")
-            (method.invoke(wifiManager) as? Boolean) == true
-        }.getOrDefault(false)
+        return false
     }
 
     /** Opens Hotspot & Tethering settings (falling back to Wireless Settings if unsupported). */
@@ -550,9 +590,26 @@ object QuickSettingsController {
         return nightMask == Configuration.UI_MODE_NIGHT_YES
     }
 
-    /** Opens Display Settings so the user can toggle Dark Mode on the cover display. */
+    /** Toggles Dark Mode via privileged shell, falling back to Display Settings. */
     fun toggleDarkMode(context: Context): ToggleOutcome {
+        val target = if (isDarkModeEnabled(context)) "no" else "yes"
+        if (tryPrivilegedShell(context, "cmd uimode night $target")) {
+            return ToggleOutcome.Changed
+        }
         return openSettingsOrFail(context, Intent(Settings.ACTION_DISPLAY_SETTINGS))
+    }
+
+    private fun tryPrivilegedShell(context: Context, command: String): Boolean {
+        return runCatching {
+            val router = com.tyejaedon.coverscreenos.launch.CoverLaunchTransportRouter
+                .getOrCreate(context.applicationContext)
+            if (!router.status.value.isPrivilegedReady) return@runCatching false
+            kotlinx.coroutines.runBlocking {
+                kotlinx.coroutines.withTimeoutOrNull(1_500L) {
+                    router.executePrivilegedShell(command)
+                } == true
+            }
+        }.getOrDefault(false)
     }
 
     // ---------------------------------------------------------------------

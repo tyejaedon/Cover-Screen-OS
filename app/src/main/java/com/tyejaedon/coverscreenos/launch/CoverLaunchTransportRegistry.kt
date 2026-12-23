@@ -127,6 +127,14 @@ class CoverLaunchTransportRouter private constructor(context: Context) {
         return activePrivilegedCapabilities()?.isFreeformSecondaryEnabled()
     }
 
+    suspend fun isUsbDefaultConfigSafe(): Boolean? {
+        return activePrivilegedCapabilities()?.isUsbDefaultConfigSafe()
+    }
+
+    suspend fun executePrivilegedShell(command: String): Boolean {
+        return activePrivilegedCapabilities()?.executeShell(command) == true
+    }
+
     suspend fun launchApp(
         context: Context,
         appModel: AppModel,

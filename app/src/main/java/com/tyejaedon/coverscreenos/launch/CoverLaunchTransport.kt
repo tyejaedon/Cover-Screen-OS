@@ -66,6 +66,24 @@ interface PrivilegedCoverCapabilities {
         return parseInternalSecondaryDisplayId(result.second)
     }
 
+    /** Executes an arbitrary privileged shell command and returns true if exit code is 0. */
+    suspend fun executeShell(command: String): Boolean {
+        val result = executeCommand(command) ?: return false
+        return result.first == 0
+    }
+
+    /**
+     * Checks `dumpsys usb` for `screen_unlocked_functions=` (`RakinRkz/flip-ctl` reliability check).
+     * Anything other than `none` causes Android to restart `adbd` on lock, killing Wireless ADB / Shizuku.
+     */
+    suspend fun isUsbDefaultConfigSafe(): Boolean? {
+        val result = executeCommand("dumpsys usb") ?: return null
+        if (result.first != 0) return null
+        val match = Regex("""screen_unlocked_functions=([^\s,]+)""").find(result.second) ?: return true
+        val value = match.groupValues[1].trim()
+        return value.isEmpty() || value.equals("none", ignoreCase = true)
+    }
+
     companion object {
         private val DISPLAY_BLOCK_REGEX = Regex("""mDisplayId=(\d+)""")
         private val TYPE_INTERNAL_REGEX = Regex("""type[=\s]+INTERNAL\b""")
