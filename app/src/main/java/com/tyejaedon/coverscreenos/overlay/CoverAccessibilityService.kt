@@ -40,6 +40,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 
 /**
@@ -949,11 +950,7 @@ class CoverAccessibilityService : AccessibilityService() {
             host?.settings?.let { flow ->
                 kotlinx.coroutines.runBlocking {
                     kotlinx.coroutines.withTimeoutOrNull(50L) {
-                        kotlinx.coroutines.flow.Flow<com.tyejaedon.coverscreenos.datastore.LauncherSettings>::let {
-                            var captured: com.tyejaedon.coverscreenos.datastore.LauncherSettings? = null
-                            kotlinx.coroutines.flow.take(flow, 1).collect { captured = it }
-                            captured
-                        }
+                        flow.firstOrNull()
                     }
                 }
             }?.bottomBarHeightPreset?.heightDp?.toFloat()
