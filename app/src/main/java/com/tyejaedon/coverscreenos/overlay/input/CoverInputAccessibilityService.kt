@@ -334,6 +334,7 @@ class CoverInputAccessibilityService : AccessibilityService() {
     /** Unbinds [CoverInputSessionManager], unregisters listeners, cancels timers, and recycles cached nodes. */
     override fun onDestroy() {
         super.onDestroy()
+        runCatching { restoreSoftKeyboardMode() }
         cancelPendingFocusLossVerification()
         focusLossHandler.removeCallbacksAndMessages(null)
         if (isDisplayListenerRegistered) {
@@ -898,9 +899,12 @@ class CoverInputAccessibilityService : AccessibilityService() {
         }
 
         val ownPackage = this.packageName
-        // Enumerate interactive AccessibilityWindowInfo entries rather than relying solely on
-        // rootInActiveWindow, which is often shadowed by our own overlay window.
-        val windowList = runCatching { windows }.getOrNull().orEmpty()
+        val coverDisplayId = resolveCoverDisplayId()
+        // Enumerate interactive windows on the cover display rather than `windows` (which only
+        // returns Display 0 / inner screen windows on foldables).
+        val windowList = runCatching {
+            windowsOnAllDisplays[coverDisplayId] ?: windows
+        }.getOrNull().orEmpty()
         for (window in windowList) {
             val root = runCatching { window.root }.getOrNull() ?: continue
             val pkg = root.packageName?.toString()
@@ -1006,6 +1010,8 @@ class CoverInputAccessibilityService : AccessibilityService() {
      *   HoneyBoard, and attach the cover keyboard via [CoverInputSessionManager.onFieldFocused].
      */
     private fun handleFocusOrClickEvent(event: AccessibilityEvent) {
+        val ownPackage = this.packageName
+        if (event.packageName?.toString() == ownPackage) return
         val targetPackage = CoverInputSessionManager.sessionState.value.metadata.packageName
         if (event.eventType == AccessibilityEvent.TYPE_VIEW_FOCUSED &&
             CoverInputSessionManager.sessionState.value.isActive &&
@@ -1024,7 +1030,7 @@ class CoverInputAccessibilityService : AccessibilityService() {
         } ?: return
 
         val editableNode = findEditableNode(source)
-        if (editableNode != null && editableNode.isEditable) {
+        if (editableNode != null && editableNode.isEditable && editableNode.packageName?.toString() != ownPackage) {
             editableNode.refresh()
             // A real editable field just took focus, so any in-flight dismissal is stale.
             cancelPendingFocusLossVerification()

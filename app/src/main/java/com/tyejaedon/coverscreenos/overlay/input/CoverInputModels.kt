@@ -274,7 +274,8 @@ internal fun compatibleKeyboardMode(
     metadata: CoverFieldMetadata,
     saved: CoverKeyboardMode?
 ): CoverKeyboardMode = when {
-    metadata.isNumeric || metadata.isPhoneNumber || metadata.isPassword -> CoverKeyboardMode.NUMERIC_PIN
+    metadata.isNumeric || metadata.isPhoneNumber -> CoverKeyboardMode.NUMERIC_PIN
+    metadata.isPassword -> saved?.takeIf { it != CoverKeyboardMode.NUMERIC_PIN } ?: CoverKeyboardMode.QWERTY
     else -> saved ?: CoverKeyboardMode.T9_MULTITAP
 }
 

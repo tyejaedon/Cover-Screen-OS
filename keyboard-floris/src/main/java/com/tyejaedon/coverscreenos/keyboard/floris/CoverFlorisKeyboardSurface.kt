@@ -172,6 +172,7 @@ fun CoverFlorisKeyboardSurface(
     // Current letter casing state and timestamp of the last Shift tap (for 350ms double-tap Caps Lock).
     var shiftState by remember { mutableStateOf(CoverShiftState.LOWERCASE) }
     var lastShiftTapMs by remember { mutableLongStateOf(-1000L) }
+    var autoCapSuppressed by remember { mutableStateOf(false) }
     // Local fallback state holders used only when the host leaves customization callbacks null.
     var localDockAnchor by remember { mutableStateOf(customization.dockAnchor) }
     var localOneHanded by remember { mutableStateOf(customization.oneHandedEnabled) }
@@ -220,15 +221,20 @@ fun CoverFlorisKeyboardSurface(
         localT9Predictive
     }
 
+    val latestT9Engine by androidx.compose.runtime.rememberUpdatedState(t9Engine)
+    val latestGlideDecoder by androidx.compose.runtime.rememberUpdatedState(glideDecoder)
+    val latestAutocorrect by androidx.compose.runtime.rememberUpdatedState(onAutocorrectWord)
+    val latestWordFilter by androidx.compose.runtime.rememberUpdatedState(wordFilter)
+
     // Coordinator handling T9 digit sequences, multi-tap timing, autocorrect, and glide decoding.
     val inputManager = remember(bridge) {
         FlorisTextInputManager(
             bridge = bridge,
             initialMode = initialMode,
-            t9EngineProvider = { t9Engine },
-            glideDecoderProvider = { glideDecoder },
-            autocorrectProvider = onAutocorrectWord,
-            wordFilter = wordFilter,
+            t9EngineProvider = { latestT9Engine },
+            glideDecoderProvider = { latestGlideDecoder },
+            autocorrectProvider = { word -> latestAutocorrect?.invoke(word) ?: word },
+            wordFilter = { word -> latestWordFilter?.invoke(word) ?: true },
             onT9TraceUpdated = onT9TraceUpdated
         )
     }
@@ -241,9 +247,16 @@ fun CoverFlorisKeyboardSurface(
 
     // Host-supplied text takes priority over internalBuffer for auto-cap and autocorrect lookbacks.
     val effectiveBeforeCursor = textBeforeCursor ?: internalBuffer
+    LaunchedEffect(effectiveBeforeCursor) {
+        if (!FlorisTextInputManager.shouldAutoCap(effectiveBeforeCursor)) {
+            autoCapSuppressed = false
+        }
+    }
     // Auto-capitalize at the start of a field or immediately after sentence-ending punctuation.
-    val autoCapActive = remember(effectiveBeforeCursor, shiftState, activeMode) {
-        activeMode == CoverLayoutMode.QWERTY &&
+    val autoCapActive = remember(effectiveBeforeCursor, shiftState, activeMode, isSensitive, autoCapSuppressed) {
+        !isSensitive &&
+            !autoCapSuppressed &&
+            activeMode == CoverLayoutMode.QWERTY &&
             shiftState == CoverShiftState.LOWERCASE &&
             FlorisTextInputManager.shouldAutoCap(effectiveBeforeCursor)
     }
@@ -669,7 +682,12 @@ fun CoverFlorisKeyboardSurface(
                                                 }
                                                 CoverKeyAction.Shift -> {
                                                     val now = SystemClock.uptimeMillis()
-                                                    shiftState = shiftState.nextState(lastShiftTapMs, now)
+                                                    if (autoCapActive && shiftState == CoverShiftState.LOWERCASE) {
+                                                        autoCapSuppressed = true
+                                                    } else {
+                                                        autoCapSuppressed = false
+                                                        shiftState = shiftState.nextState(lastShiftTapMs, now)
+                                                    }
                                                     lastShiftTapMs = now
                                                 }
                                                 CoverKeyAction.SwitchToSymbols -> {
