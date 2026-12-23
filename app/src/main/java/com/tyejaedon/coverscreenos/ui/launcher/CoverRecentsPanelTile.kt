@@ -444,12 +444,8 @@ private fun RecentTaskCard(
         ) {
             Box(
                 modifier = Modifier
-                    .size(26.dp)
+                    .size(48.dp)
                     .testTag(RecentsPanelTestTags.lockTag(app.packageName))
-                    .clip(CircleShape)
-                    .background(
-                        if (isLocked) accentColor.copy(alpha = 0.85f) else Color.Black.copy(alpha = 0.36f)
-                    )
                     .semantics {
                         role = Role.Button
                         contentDescription = if (isLocked) "Unlock ${app.name}" else "Keep ${app.name} open"
@@ -457,20 +453,28 @@ private fun RecentTaskCard(
                     .clickable(onClick = onToggleLock),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = if (isLocked) Icons.Default.Lock else Icons.Default.LockOpen,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(13.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isLocked) accentColor.copy(alpha = 0.85f) else Color.Black.copy(alpha = 0.36f)
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isLocked) Icons.Default.Lock else Icons.Default.LockOpen,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
             }
 
             Box(
                 modifier = Modifier
-                    .size(26.dp)
+                    .size(48.dp)
                     .testTag(RecentsPanelTestTags.dismissTag(app.packageName))
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.36f))
                     .semantics {
                         role = Role.Button
                         contentDescription = "Dismiss ${app.name}"
@@ -478,12 +482,20 @@ private fun RecentTaskCard(
                     .clickable(onClick = onDismiss),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = Icons.Default.Close,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(13.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.36f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
             }
         }
 

@@ -130,9 +130,15 @@ fun Modifier.oneUiPanel(
         ?: LocalCoverOverlayPanelBorder.current
         ?: scheme.outline.copy(alpha = CoverOneUITokens.tier1BorderAlpha)
 
-    val memoizedHazeStyle = remember(blurRadius) {
+    val isDark = OneUITheme.colors.isDark
+    val hazeTintColor = if (isDark) {
+        Color.Black.copy(alpha = 0.40f)
+    } else {
+        Color.White.copy(alpha = 0.68f)
+    }
+    val memoizedHazeStyle = remember(blurRadius, isDark) {
         HazeStyle(
-            tints = listOf(HazeTint(Color.Black.copy(alpha = 0.40f))),
+            tints = listOf(HazeTint(hazeTintColor)),
             blurRadius = blurRadius,
             noiseFactor = 0.04f
         )

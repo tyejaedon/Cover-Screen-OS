@@ -145,9 +145,11 @@ fun OneUIFloatingNavBar(
                             .clip(CircleShape)
                             // Suppress Material ripple (indication = null) in favor of One UI tactile press scaling.
                             .oneUIPressable(interactionSource = interactionSource)
-                            .clickable(
+                            .androidx.compose.foundation.selection.selectable(
+                                selected = isSelected,
                                 interactionSource = interactionSource,
-                                indication = null
+                                indication = null,
+                                role = androidx.compose.ui.semantics.Role.Tab,
                             ) {
                                 onItemSelected(item.route)
                             }

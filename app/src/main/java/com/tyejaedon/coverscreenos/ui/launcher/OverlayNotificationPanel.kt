@@ -1023,23 +1023,29 @@ private fun NotificationGroupRow(
                     } else if (!isDeviceLocked && showExtendedActions) {
                         Box(
                             modifier = Modifier
-                                .size(28.dp)
+                                .size(48.dp)
                                 .testTag(NotificationPanelTestTags.snoozeTag(notification.notificationKey))
-                                .clip(CircleShape)
-                                .background(palette.chipFill)
-                                .border(1.dp, palette.chipBorder, CircleShape)
                                 .clickable {
                                     OneUiHaptics.perform(context, OneUiHaptics.Event.CRISP_CLICK, latestHaptics)
                                     onSnooze()
                                 },
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Snooze,
-                                contentDescription = "Snooze 15 minutes",
-                                tint = palette.sectionText,
-                                modifier = Modifier.size(14.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.chipFill)
+                                    .border(1.dp, palette.chipBorder, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Snooze,
+                                    contentDescription = "Snooze 15 minutes",
+                                    tint = palette.sectionText,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
                         }
                     }
                 }

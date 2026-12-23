@@ -16,6 +16,7 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -41,7 +42,8 @@ data class OneUIColors(
     val textSecondary: Color,
     val accent: Color,
     val hairlineBorder: Color,
-    val isDark: Boolean
+    val isDark: Boolean,
+    val onAccent: Color = Color.White
 )
 
 /** Holds the default light-mode One UI palette pairing a cool `#F2F2F7` canvas with `#FFFFFF` cards. */
@@ -53,7 +55,8 @@ val OneUILightColors = OneUIColors(
     textSecondary = Color(0xFF6E6E73),
     accent = Color(0xFF0381FE),
     hairlineBorder = Color(0x1F000000),
-    isDark = false
+    isDark = false,
+    onAccent = Color.White
 )
 
 /** Holds the default OLED dark-mode One UI palette pairing true black (`#000000`) with charcoal (`#17171A`) cards. */
@@ -65,7 +68,8 @@ val OneUIDarkColors = OneUIColors(
     textSecondary = Color(0xFF8E8E93),
     accent = Color(0xFF0381FE),
     hairlineBorder = Color(0x1FFFFFFF),
-    isDark = true
+    isDark = true,
+    onAccent = Color.White
 )
 
 /**
@@ -247,17 +251,22 @@ fun OneUITheme(
     // Default One UI palette (pure-black OLED dark or cool-gray light) before applying any dynamic accent.
     val baseColors = if (darkTheme) OneUIDarkColors else OneUILightColors
     // Final One UI color palette with the wallpaper accent swapped in when available.
-    val effectiveColors = if (dynamicAccent != null) {
-        baseColors.copy(accent = dynamicAccent)
+    val effectiveAccent = dynamicAccent ?: baseColors.accent
+    val effectiveOnAccent = if (effectiveAccent.luminance() > 0.45f) {
+        Color(0xFF0A0A0D)
     } else {
-        baseColors
+        Color.White
     }
+    val effectiveColors = baseColors.copy(
+        accent = effectiveAccent,
+        onAccent = effectiveOnAccent
+    )
 
     // Material 3 bridge: holds an M3 ColorScheme populated from effectiveColors so stock Material widgets match One UI.
     val materialColorScheme = if (darkTheme) {
         darkColorScheme(
             primary = effectiveColors.accent,
-            onPrimary = Color.White,
+            onPrimary = effectiveColors.onAccent,
             primaryContainer = effectiveColors.cardSurfaceVariant,
             onPrimaryContainer = effectiveColors.textPrimary,
             surface = effectiveColors.cardSurface,
@@ -271,7 +280,7 @@ fun OneUITheme(
     } else {
         lightColorScheme(
             primary = effectiveColors.accent,
-            onPrimary = Color.White,
+            onPrimary = effectiveColors.onAccent,
             primaryContainer = effectiveColors.cardSurfaceVariant,
             onPrimaryContainer = effectiveColors.textPrimary,
             surface = effectiveColors.cardSurface,

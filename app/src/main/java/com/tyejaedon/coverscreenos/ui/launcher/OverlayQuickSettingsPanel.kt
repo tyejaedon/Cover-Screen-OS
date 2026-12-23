@@ -246,7 +246,7 @@ internal fun QuickSettingsPanelTile(
                 )
                 Spacer(modifier = Modifier.weight(1f))
                 if (onOpenCustomize != null) {
-                    IconButton(onClick = onOpenCustomize, modifier = Modifier.size(28.dp)) {
+                    IconButton(onClick = onOpenCustomize, modifier = Modifier.size(48.dp)) {
                         Icon(
                             imageVector = Icons.Filled.Palette,
                             contentDescription = "Customize",
@@ -256,7 +256,7 @@ internal fun QuickSettingsPanelTile(
                     }
                     Spacer(modifier = Modifier.width(4.dp))
                 }
-                IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
                     Icon(
                         imageVector = Icons.Filled.Close,
                         contentDescription = "Close quick settings",

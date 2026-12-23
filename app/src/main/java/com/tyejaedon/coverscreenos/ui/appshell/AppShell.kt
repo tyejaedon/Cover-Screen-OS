@@ -192,7 +192,10 @@ fun AppShell(
             )
         }
 
+        val isRtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+
         Scaffold(
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
                 if (!expanded) {
                     OneUIFloatingNavBar(
@@ -235,7 +238,7 @@ fun AppShell(
                     startDestination = startDestination,
                     modifier = Modifier.weight(1f).testTag("home_tab_content")
                         // Support horizontal swipe gestures across top-level tabs beyond a 72.dp threshold.
-                        .pointerInput(selectedTab.route) {
+                        .pointerInput(selectedTab.route, isRtl) {
                             // Accumulated horizontal finger movement (in pixels) for the current swipe gesture.
                             var distance = 0f
                             detectHorizontalDragGestures(
@@ -245,7 +248,9 @@ fun AppShell(
                                     if (abs(distance) >= 72.dp.toPx()) {
                                         // Position of the active tab and clamped neighbor index to navigate to.
                                         val index = homeTabs.indexOfFirst { it.route == selectedTab.route }
-                                        val next = (index + if (distance < 0) 1 else -1)
+                                        val step = if (distance < 0) 1 else -1
+                                        val directionalStep = if (isRtl) -step else step
+                                        val next = (index + directionalStep)
                                             .coerceIn(0, homeTabs.lastIndex)
                                         if (next != index) navController.navigateToTab(homeTabs[next].route)
                                     }
