@@ -109,6 +109,24 @@ interface PrivilegedCoverCapabilities {
         return value.isEmpty() || value.equals("none", ignoreCase = true)
     }
 
+    /** Overrides Android `device_state` (e.g. `0`=CLOSED, `1`=TENT, `null`=reset). */
+    suspend fun setDeviceState(stateId: Int?): Boolean {
+        val cmd = if (stateId == null) {
+            "cmd device_state state reset"
+        } else {
+            if (stateId !in 0..5) return false
+            "cmd device_state state $stateId"
+        }
+        val result = executeCommand(cmd) ?: return false
+        return result.first == 0
+    }
+
+    /** Returns `cmd device_state print-states` diagnostic output when supported. */
+    suspend fun queryDeviceStateSummary(): String? {
+        val result = executeCommand("cmd device_state print-states") ?: return null
+        return if (result.first == 0) result.second.trim() else null
+    }
+
     companion object {
         private val DISPLAY_BLOCK_REGEX = Regex("""mDisplayId=(\d+)""")
         private val TYPE_INTERNAL_REGEX = Regex("""type[=\s]+INTERNAL\b""")
