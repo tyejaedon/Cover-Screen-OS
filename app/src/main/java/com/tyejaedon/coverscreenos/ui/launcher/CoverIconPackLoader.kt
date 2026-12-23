@@ -3,8 +3,8 @@ package com.tyejaedon.coverscreenos.ui.launcher
 import android.content.ComponentName
 import android.content.Context
 import android.graphics.drawable.Drawable
-import android.util.Xml
 import org.xmlpull.v1.XmlPullParser
+import org.xmlpull.v1.XmlPullParserFactory
 import java.io.InputStream
 
 /**
@@ -14,7 +14,7 @@ object CoverIconPackLoader {
 
     internal fun parseAppFilterXml(inputStream: InputStream): Map<String, String> {
         val mapping = HashMap<String, String>()
-        val parser = Xml.newPullParser()
+        val parser = XmlPullParserFactory.newInstance().newPullParser()
         parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
         parser.setInput(inputStream, "UTF-8")
         var eventType = parser.eventType
