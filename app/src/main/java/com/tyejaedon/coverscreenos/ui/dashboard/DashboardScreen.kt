@@ -159,7 +159,7 @@ fun DashboardScreen(
         val context = LocalContext.current
         val settingsStore = remember(context) { LauncherSettingsStore(context.applicationContext) }
         val settings by settingsStore.settings.collectAsState(initial = LauncherSettings())
-        val accentPreview = Color(settings.accentColor.argb.toInt())
+        val accentPreview = OneUITheme.colors.accent
 
         AlertDialog(
             onDismissRequest = { previewVisible = false },
@@ -188,7 +188,7 @@ fun DashboardScreen(
                         ) {
                             Column {
                                 Text(
-                                    text = if (settings.clockFormat == CoverClockFormat.H24) "14:30" else "2:30 PM",
+                                    text = if (settings.clockFormat == CoverClockFormat.TWENTY_FOUR_HOUR) "14:30" else "2:30 PM",
                                     style = OneUITheme.typography.titleLarge,
                                     color = Color.White
                                 )
