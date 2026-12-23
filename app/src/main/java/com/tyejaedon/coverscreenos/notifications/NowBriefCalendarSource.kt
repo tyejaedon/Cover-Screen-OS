@@ -123,7 +123,7 @@ internal fun rememberUpcomingCalendarEvent(
         key2 = refreshIntervalMs,
         key3 = lifecycleOwner
     ) {
-        androidx.lifecycle.repeatOnLifecycle(lifecycleOwner.lifecycle, androidx.lifecycle.Lifecycle.State.RESUMED) {
+        lifecycleOwner.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
             while (true) {
                 value = withContext(Dispatchers.IO) {
                     queryNextUpcomingCalendarEvent(context = context)

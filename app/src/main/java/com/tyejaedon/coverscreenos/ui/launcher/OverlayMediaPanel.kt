@@ -704,7 +704,7 @@ private fun MediaProgressSection(
         media.durationMs
     ) {
         if (!media.isPlaying || media.durationMs <= 0L || media.positionMs < 0L) return@LaunchedEffect
-        androidx.lifecycle.repeatOnLifecycle(lifecycleOwner.lifecycle, androidx.lifecycle.Lifecycle.State.RESUMED) {
+        lifecycleOwner.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
             nowElapsedMs = SystemClock.elapsedRealtime()
             while (true) {
                 delay(500L)

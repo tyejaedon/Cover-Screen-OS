@@ -103,7 +103,7 @@ private fun rememberNowBarEpochTicker(enabled: Boolean): Long {
     var nowMs by remember(enabled) { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(enabled, lifecycleOwner) {
         if (!enabled) return@LaunchedEffect
-        androidx.lifecycle.repeatOnLifecycle(lifecycleOwner.lifecycle, androidx.lifecycle.Lifecycle.State.RESUMED) {
+        lifecycleOwner.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
             nowMs = System.currentTimeMillis()
             while (true) {
                 delay(1_000L)
