@@ -142,8 +142,13 @@ fun DashboardScreen(
         }
     }
 
-    // Local mock dialog previewing cover layout proportions without touching the outer display.
+    // Live scaled cover-aspect preview reflecting the user's current customization settings.
     if (previewVisible) {
+        val context = androidx.compose.ui.platform.LocalContext.current
+        val settingsStore = remember(context) { com.tyejaedon.coverscreenos.datastore.LauncherSettingsStore(context.applicationContext) }
+        val settings by settingsStore.settings.collectAsState(initial = com.tyejaedon.coverscreenos.datastore.LauncherSettings())
+        val accentPreview = Color(settings.accentColor.argb.toInt())
+
         AlertDialog(
             onDismissRequest = { previewVisible = false },
             shape = OneUITheme.shapes.card,
@@ -156,26 +161,59 @@ fun DashboardScreen(
                 )
             },
             text = {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .background(OneUITheme.colors.cardSurfaceVariant, shape = OneUITheme.shapes.card)
-                        .padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    androidx.compose.foundation.layout.Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .androidx.compose.foundation.layout.aspectRatio(1.06f)
+                            .androidx.compose.ui.draw.clip(androidx.compose.foundation.shape.RoundedCornerShape(settings.panelCornerRadiusDp.dp))
+                            .background(Color(0xFF0E1117).copy(alpha = (0.75f + settings.wallpaperDimAmount * 0.25f).coerceIn(0.6f, 1f)))
+                            .padding(14.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column {
+                                Text(
+                                    text = if (settings.clockFormat == com.tyejaedon.coverscreenos.datastore.CoverClockFormat.H24) "14:30" else "2:30 PM",
+                                    style = OneUITheme.typography.titleLarge,
+                                    color = Color.White
+                                )
+                                Text(
+                                    text = "${settings.clockStyle.name.lowercase().replace('_', ' ')} • ${settings.appGridDensity.columns}×${settings.appGridDensity.rows}",
+                                    style = OneUITheme.typography.labelMedium,
+                                    color = Color.White.copy(alpha = 0.7f)
+                                )
+                            }
+                            if (settings.isDockVisible) {
+                                androidx.compose.foundation.layout.Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(
+                                            Color.White.copy(alpha = 0.14f),
+                                            shape = androidx.compose.foundation.shape.RoundedCornerShape(settings.panelCornerRadiusDp.dp)
+                                        )
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceEvenly
+                                ) {
+                                    repeat(4) { idx ->
+                                        androidx.compose.foundation.layout.Box(
+                                            modifier = Modifier
+                                                .androidx.compose.foundation.layout.size(22.dp)
+                                                .background(
+                                                    if (idx == 3 && settings.dockSlotFourAllApps) accentPreview else Color.White.copy(alpha = 0.35f),
+                                                    shape = androidx.compose.foundation.shape.CircleShape
+                                                )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                     Text(
-                        "Preview only - not the live cover display",
+                        "Accent: ${settings.accentColor.name} • Labels: ${if (settings.showAppLabels) "On" else "Off"} • Glass: ${if (settings.notificationGlassmorphismEnabled) "On" else "Off"}",
                         style = OneUITheme.typography.labelMedium,
-                        color = OneUITheme.colors.textSecondary
-                    )
-                    Text(
-                        "Cover Screen OS",
-                        style = OneUITheme.typography.displayLarge,
-                        color = OneUITheme.colors.textPrimary
-                    )
-                    Text(
-                        "Dock  |  Apps  |  Notifications",
-                        style = OneUITheme.typography.bodyLarge,
                         color = OneUITheme.colors.textSecondary
                     )
                 }

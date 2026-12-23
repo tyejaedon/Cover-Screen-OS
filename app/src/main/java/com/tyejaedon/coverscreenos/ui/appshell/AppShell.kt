@@ -132,6 +132,7 @@ private fun NavController.navigateToTab(route: String) {
 @Composable
 fun AppShell(
     modifier: Modifier = Modifier,
+    deepLinkIntent: Intent? = null,
     topBarActions: @Composable () -> Unit = {},
     floatingActionButton: @Composable () -> Unit = {}
 ) {
@@ -142,7 +143,7 @@ fun AppShell(
     // Stored tour flag: starts at `null` while loading from disk so the sheet never flickers early.
     val tourSeen by tourStore.welcomeTourSeen.collectAsState(initial = null)
     // True when opened via a coverscreenos:// deep link so we jump straight to the target page without the tour.
-    val deepLinkLaunch = remember(context) { isDeepLinkLaunch(context) }
+    val deepLinkLaunch = remember(context, deepLinkIntent) { isDeepLinkLaunch(context) }
     // Immediate in-memory dismiss flag so closing the tour hides it right away while DataStore saves.
     var tourDismissed by rememberSaveable { mutableStateOf(false) }
     // Counter bumped after PermissionsScreen changes grants so rememberDashboardState refreshes right away.
@@ -161,6 +162,11 @@ fun AppShell(
     }
     // Jetpack Navigation controller driving tab switches, nested Customize routes, and back navigation.
     val navController = rememberNavController()
+    LaunchedEffect(deepLinkIntent) {
+        if (deepLinkIntent != null && deepLinkIntent.action == Intent.ACTION_VIEW && deepLinkIntent.data != null) {
+            navController.handleDeepLink(deepLinkIntent)
+        }
+    }
     // Coroutine scope for saving welcome-tour dismissal and running Customize screen import/export actions.
     val customizeActionScope = rememberCoroutineScope()
     // Host state for transient confirmation/error snackbars triggered from CustomizeScreen.

@@ -50,12 +50,16 @@ class PackageManagerAppScannerRepository(
         @JvmStatic
         private var cachedAtElapsedMs: Long = 0L
 
+        private val _cacheVersion = kotlinx.coroutines.flow.MutableStateFlow(0L)
+        val cacheVersionFlow: kotlinx.coroutines.flow.StateFlow<Long> = _cacheVersion
+
         /** Clears the shared metadata cache (e.g., on package install/uninstall/profile change). */
         fun invalidateCache() {
             synchronized(cacheLock) {
                 cachedApps = null
                 cachedAtElapsedMs = 0L
             }
+            _cacheVersion.value = _cacheVersion.value + 1L
         }
 
         /** Extracts the integer Android userId from a [UserHandle] via its Parcel wire representation. */

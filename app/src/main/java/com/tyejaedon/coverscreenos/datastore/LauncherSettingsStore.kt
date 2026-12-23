@@ -1797,6 +1797,7 @@ class LauncherSettingsStore(
 				preferences.remove(LauncherPreferencesKeys.appGridDensity)
 				preferences.remove(LauncherPreferencesKeys.showAppLabels)
 				preferences.remove(LauncherPreferencesKeys.redactNotificationsOnLockscreen)
+				preferences.remove(LauncherPreferencesKeys.hideOngoingNotifications)
 			}
 		}
 	}
@@ -1809,6 +1810,14 @@ class LauncherSettingsStore(
 				preferences.remove(LauncherPreferencesKeys.keyboardModeByPackage)
 				preferences.remove(LauncherPreferencesKeys.defaultCoverAppKeyboardStrategy)
 				preferences.remove(LauncherPreferencesKeys.coverKeyboardStrategyByPackage)
+				preferences.remove(LauncherPreferencesKeys.hapticStrength)
+				preferences.remove(LauncherPreferencesKeys.keyPressSoundEnabled)
+				preferences.remove(LauncherPreferencesKeys.suggestionStripVisible)
+				preferences.remove(LauncherPreferencesKeys.autocorrectEnabled)
+				preferences.remove(LauncherPreferencesKeys.popupKeyPreviewEnabled)
+				preferences.remove(LauncherPreferencesKeys.keyboardExtraHeightDp)
+				preferences.remove(LauncherPreferencesKeys.keyboardOneHandedEnabled)
+				preferences.remove(LauncherPreferencesKeys.keyboardOneHandedAnchor)
 				preferences.remove(LauncherPreferencesKeys.recentsMode)
 				preferences.remove(LauncherPreferencesKeys.bottomBarHeightPreset)
 				preferences.remove(LauncherPreferencesKeys.bottomBarPillVisible)

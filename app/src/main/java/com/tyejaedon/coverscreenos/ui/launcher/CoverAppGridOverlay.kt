@@ -243,11 +243,16 @@ fun CoverAppGridOverlay(
         Log.d(OVERLAY_PERF_LOG_TAG, "firstFrameCommittedMs=${SystemClock.uptimeMillis() - overlayComposeStartMs}")
     }
 
+    val appCacheVersion by com.tyejaedon.coverscreenos.repository.PackageManagerAppScannerRepository
+        .cacheVersionFlow
+        .collectAsStateWithLifecycle()
+
     // Async state holding the scanned launchable apps list once shouldLoadApps transitions to true.
     val appsState = produceState(
         initialValue = emptyList<AppModel>(),
         key1 = repository,
-        key2 = shouldLoadApps
+        key2 = shouldLoadApps,
+        key3 = appCacheVersion
     ) {
         if (!shouldLoadApps) return@produceState
         value = withContext(Dispatchers.Default) {

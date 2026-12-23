@@ -250,28 +250,24 @@ fun CoverBottomGestureBar(
             BottomBarGestureResult.HOME -> {
                 if (latestHapticsEnabled) {
                     OneUiHaptics.perform(context, OneUiHaptics.Event.CRISP_CLICK, enabled = true)
-                    hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 }
                 latestOnHome()
             }
             BottomBarGestureResult.RECENTS_HOLD -> {
                 if (latestHapticsEnabled) {
                     OneUiHaptics.perform(context, OneUiHaptics.Event.GESTURE_PROMOTE, enabled = true)
-                    hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
                 }
                 latestOnRecents()
             }
             BottomBarGestureResult.SWIPE_LEFT -> {
                 if (latestHapticsEnabled) {
                     OneUiHaptics.perform(context, OneUiHaptics.Event.CRISP_CLICK, enabled = true)
-                    hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 }
                 latestOnSwipeLeft()
             }
             BottomBarGestureResult.SWIPE_RIGHT -> {
                 if (latestHapticsEnabled) {
                     OneUiHaptics.perform(context, OneUiHaptics.Event.CRISP_CLICK, enabled = true)
-                    hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 }
                 latestOnSwipeRight()
             }

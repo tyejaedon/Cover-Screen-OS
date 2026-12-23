@@ -132,4 +132,125 @@ internal fun DockScreen(
             }
         )
     }
+
+    var profilePickerOpen by rememberSaveable { mutableStateOf(false) }
+    var editingProfilePkg by rememberSaveable { mutableStateOf<String?>(null) }
+    val profiles = settings.perAppCoverProfiles
+
+    OneUICardGroup(header = "Per-App Cover Profiles") {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                text = "Override cover display DPI or multi-task launch behavior for specific apps.",
+                style = OneUITheme.typography.bodyMedium,
+                color = OneUITheme.colors.textSecondary
+            )
+            if (profiles.isEmpty()) {
+                Text(
+                    text = "No per-app overrides configured.",
+                    style = OneUITheme.typography.labelMedium,
+                    color = OneUITheme.colors.textSecondary
+                )
+            } else {
+                profiles.entries.sortedBy { it.key }.forEach { (pkg, profile) ->
+                    val label = appsByPackage[pkg]?.name ?: pkg
+                    val dpiLabel = profile.customDpi?.let { "${it} dpi" } ?: "Default DPI"
+                    val taskLabel = if (profile.useMultipleTask) "Multi-task" else "Single-task"
+                    androidx.compose.foundation.layout.Row(
+                        modifier = androidx.compose.ui.Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                    ) {
+                        Column(modifier = androidx.compose.ui.Modifier.weight(1f)) {
+                            Text(
+                                text = label,
+                                style = OneUITheme.typography.bodyLarge,
+                                color = OneUITheme.colors.textPrimary
+                            )
+                            Text(
+                                text = "$dpiLabel • $taskLabel",
+                                style = OneUITheme.typography.labelMedium,
+                                color = OneUITheme.colors.textSecondary
+                            )
+                        }
+                        androidx.compose.material3.TextButton(onClick = { editingProfilePkg = pkg }) {
+                            Text("Edit", color = OneUITheme.colors.accent)
+                        }
+                        androidx.compose.material3.TextButton(
+                            onClick = { onAction("Profile removed") { store.setCoverAppProfile(pkg, null) } }
+                        ) {
+                            Text("Reset", color = OneUITheme.colors.textSecondary)
+                        }
+                    }
+                }
+            }
+            androidx.compose.material3.TextButton(onClick = { profilePickerOpen = true }) {
+                Text("Add or edit app profile", color = OneUITheme.colors.accent)
+            }
+        }
+    }
+
+    if (profilePickerOpen) {
+        DockAppPickerDialog(
+            apps = apps,
+            onDismiss = { profilePickerOpen = false },
+            onAppSelected = { app ->
+                profilePickerOpen = false
+                editingProfilePkg = app.packageName
+            }
+        )
+    }
+
+    val targetPkg = editingProfilePkg
+    if (targetPkg != null) {
+        val existing = profiles[targetPkg] ?: com.tyejaedon.coverscreenos.datastore.CoverAppProfile()
+        var customDpi by remember(targetPkg) { mutableStateOf(existing.customDpi) }
+        var multiTask by remember(targetPkg) { mutableStateOf(existing.useMultipleTask) }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { editingProfilePkg = null },
+            title = { Text(appsByPackage[targetPkg]?.name ?: targetPkg) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OneUISettingSwitchRow(
+                        title = "Multi-task launch",
+                        subtitle = "Allow separate task stack on the cover display",
+                        checked = multiTask,
+                        onCheckedChange = { multiTask = it }
+                    )
+                    Text(
+                        text = "Custom DPI: ${customDpi?.toString() ?: "System default"}",
+                        style = OneUITheme.typography.bodyMedium,
+                        color = OneUITheme.colors.textPrimary
+                    )
+                    androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(null to "Default", 240 to "240", 320 to "320", 420 to "420").forEach { (dpi, label) ->
+                            androidx.compose.material3.FilterChip(
+                                selected = customDpi == dpi,
+                                onClick = { customDpi = dpi },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        val updated = com.tyejaedon.coverscreenos.datastore.CoverAppProfile(
+                            customDpi = customDpi,
+                            useMultipleTask = multiTask
+                        )
+                        editingProfilePkg = null
+                        onAction("Cover profile saved") { store.setCoverAppProfile(targetPkg, updated) }
+                    }
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { editingProfilePkg = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
 }
