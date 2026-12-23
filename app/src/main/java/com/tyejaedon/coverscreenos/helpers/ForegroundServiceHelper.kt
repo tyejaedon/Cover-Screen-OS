@@ -46,18 +46,27 @@ object ForegroundServiceHelper {
             Log.w(LOG_TAG, "Foreground service start skipped: required permissions are missing.")
             return false
         }
-        ContextCompat.startForegroundService(
-            appContext,
-            ForegroundService.createStartIntent(appContext)
-        )
-        return true
+        return try {
+            ContextCompat.startForegroundService(
+                appContext,
+                ForegroundService.createStartIntent(appContext)
+            )
+            true
+        } catch (e: RuntimeException) {
+            Log.w(LOG_TAG, "Foreground service start blocked (${e.javaClass.simpleName}): ${e.message}")
+            false
+        }
     }
 
-    /** Sends a stop command so the service can shut itself down cleanly. */
+    /** Stops the foreground service cleanly without risking background startService() exceptions. */
     fun stopForegroundService(context: Context) {
         // Application-scoped context keeps service shutdown decoupled from any caller UI lifecycle.
         val appContext = context.applicationContext
-        appContext.startService(ForegroundService.createStopIntent(appContext))
+        runCatching {
+            appContext.stopService(ForegroundService.createStartIntent(appContext))
+        }.onFailure { error ->
+            Log.w(LOG_TAG, "Foreground service stop failed (${error.javaClass.simpleName}): ${error.message}")
+        }
     }
 
     /** Returns true when [ForegroundService] reports an active runtime instance. */

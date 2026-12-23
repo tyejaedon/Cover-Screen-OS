@@ -102,6 +102,11 @@ class CoverDisplayHelper(private val context: Context) {
      * @return a usable secondary display, or null when none is available.
      */
     fun getCoverDisplay(): Display? {
+        val builtInDisplays = runCatching {
+            displayManager.getDisplays(DisplayManager.DISPLAY_CATEGORY_BUILT_IN_DISPLAYS)
+        }.getOrNull().orEmpty().filter { it.isUsableCoverDisplay() }
+        pickPreferredCoverDisplay(builtInDisplays)?.let { return it }
+
         val presentationDisplays = displayManager.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)
             .filter { it.isUsableCoverDisplay() }
         pickPreferredCoverDisplay(presentationDisplays)?.let { return it }
@@ -111,8 +116,8 @@ class CoverDisplayHelper(private val context: Context) {
     }
 
     /**
-     * Prefers built-in/non-private panels over virtual, cast, or external presentation displays
-     * while remaining compatible with minimal [Display] doubles in unit tests.
+     * Strictly excludes private, virtual, cast, HDMI, DeX, and screen-sharing displays so the
+     * cover overlay never attaches to an external or virtual display (AGENTS.md Rule #2).
      */
     private fun pickPreferredCoverDisplay(candidates: List<Display>): Display? {
         if (candidates.isEmpty()) return null
@@ -124,9 +129,14 @@ class CoverDisplayHelper(private val context: Context) {
                 name.contains("cast") ||
                 name.contains("miracast") ||
                 name.contains("hdmi") ||
-                name.contains("dex")
+                name.contains("dex") ||
+                name.contains("scrcpy") ||
+                name.contains("smart view") ||
+                name.contains("android auto") ||
+                name.contains("simulated") ||
+                name.contains("media_projection")
             !isPrivate && !looksExternalOrVirtual
-        } ?: candidates.firstOrNull()
+        }
     }
 
     /** Returns the [Display.getDisplayId] of the active usable cover display, or null if none is ready. */

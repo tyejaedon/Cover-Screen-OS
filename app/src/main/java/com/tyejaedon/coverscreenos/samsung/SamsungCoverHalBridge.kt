@@ -65,14 +65,47 @@ object SamsungCoverHalBridge {
         return if (major >= 1) "One UI $major.$minor" else null
     }
 
+    private data class FloatingFeatureHandles(
+        val instance: Any,
+        val getString: java.lang.reflect.Method,
+        val getBoolean: java.lang.reflect.Method
+    )
+
+    private data class SemWindowHandles(
+        val instance: Any,
+        val isFolded: java.lang.reflect.Method
+    )
+
+    private val floatingFeatureHandles: FloatingFeatureHandles? by lazy {
+        runCatching {
+            val clazz = Class.forName(SEM_FLOATING_FEATURE_CLASS)
+            val instance = clazz.getMethod("getInstance").invoke(null) ?: return@runCatching null
+            FloatingFeatureHandles(
+                instance = instance,
+                getString = clazz.getMethod("getString", String::class.java),
+                getBoolean = clazz.getMethod("getBoolean", String::class.java)
+            )
+        }.getOrNull()
+    }
+
+    private val semWindowHandles: SemWindowHandles? by lazy {
+        runCatching {
+            val clazz = Class.forName(SEM_WINDOW_MANAGER_CLASS)
+            val instance = clazz.getMethod("getInstance").invoke(null) ?: return@runCatching null
+            SemWindowHandles(
+                instance = instance,
+                isFolded = clazz.getMethod("isFolded")
+            )
+        }.getOrNull()
+    }
+
     /**
      * Queries `SemFloatingFeature.getInstance().getString(tag)` on Samsung One UI firmware.
      */
     fun readFloatingFeatureString(tag: String): String? {
+        val handles = floatingFeatureHandles ?: return null
         return runCatching {
-            val clazz = Class.forName(SEM_FLOATING_FEATURE_CLASS)
-            val instance = clazz.getMethod("getInstance").invoke(null) ?: return null
-            val raw = clazz.getMethod("getString", String::class.java).invoke(instance, tag) as? String
+            val raw = handles.getString.invoke(handles.instance, tag) as? String
             raw?.trim()?.takeIf { it.isNotEmpty() }
         }.getOrNull()
     }
@@ -81,10 +114,9 @@ object SamsungCoverHalBridge {
      * Queries `SemFloatingFeature.getInstance().getBoolean(tag)` on Samsung One UI firmware.
      */
     fun readFloatingFeatureBoolean(tag: String): Boolean? {
+        val handles = floatingFeatureHandles ?: return null
         return runCatching {
-            val clazz = Class.forName(SEM_FLOATING_FEATURE_CLASS)
-            val instance = clazz.getMethod("getInstance").invoke(null) ?: return null
-            clazz.getMethod("getBoolean", String::class.java).invoke(instance, tag) as? Boolean
+            handles.getBoolean.invoke(handles.instance, tag) as? Boolean
         }.getOrNull()
     }
 
@@ -93,10 +125,9 @@ object SamsungCoverHalBridge {
      * service. Returns `true` when folded closed, `false` when open, or `null` on non-Samsung builds.
      */
     fun querySemFoldedState(): Boolean? {
+        val handles = semWindowHandles ?: return null
         return runCatching {
-            val clazz = Class.forName(SEM_WINDOW_MANAGER_CLASS)
-            val instance = clazz.getMethod("getInstance").invoke(null) ?: return null
-            clazz.getMethod("isFolded").invoke(instance) as? Boolean
+            handles.isFolded.invoke(handles.instance) as? Boolean
         }.getOrNull()
     }
 

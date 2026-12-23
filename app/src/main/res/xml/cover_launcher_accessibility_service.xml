@@ -6,6 +6,7 @@
     android:canPerformGestures="true"
     android:canRequestFilterKeyEvents="true"
     android:canRetrieveWindowContent="true"
+    android:canTakeScreenshot="true"
     android:description="@string/launcher_accessibility_service_description"
     android:notificationTimeout="250"
     android:settingsActivity="com.tyejaedon.coverscreenos.MainActivity" />

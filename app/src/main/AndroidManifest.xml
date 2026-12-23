@@ -80,6 +80,7 @@
         <intent>
             <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
         </intent>
+        <package android:name="com.samsung.android.multistar" />
     </queries>
 
     <!-- Specific type permission (Android 14+ / API 34+) -->
